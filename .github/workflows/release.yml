@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build
+        description: Version tag (dry runs build the selected branch)
         required: true
         default: V1.1
       publish:

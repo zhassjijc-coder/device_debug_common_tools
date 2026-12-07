@@ -32,7 +32,10 @@ def main():
     checksums = []
     for name in names:
         with (folder / name).open("rb") as stream:
-            checksums.append(f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {name}\n")
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+            checksums.append(f"{digest.hexdigest()}  {name}\n")
     (folder / "SHA256SUMS.txt").write_text("".join(checksums), encoding="utf-8")
     print("Verified all four native executables/architectures and generated SHA256SUMS.txt")
 

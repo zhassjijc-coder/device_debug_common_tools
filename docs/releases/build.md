@@ -35,7 +35,7 @@ Qt 输出位于 `linux_ubuntu/artifacts/release-assets/`，临时构建目录不
 3. `.github/workflows/release.yml` 分别在 Windows、Linux AMD64 和 Linux ARM64 构建、测试。
 4. 所有构建成功后，检查四个包、Windows PE / Linux ELF 架构与执行权限，生成 `SHA256SUMS.txt`，上传至草稿 Release，再发布为最新版本。任一构建失败则不发布。
 
-构建可在 Actions 的 **Build and publish release → Run workflow** 选择已有标签重试；已发布版本不会被自动覆盖。更改代码后应创建新标签，不移动已发布的版本标签。日志/包均由根 `.gitignore` 排除；许可证、工作流和公开文档进入 Git。
+构建可在 Actions 的 **Build and publish release → Run workflow** 选择分支或已有标签重试；默认仅构建校验，不发布。勾选 `publish` 时，应选择对应的已有标签作为运行引用。已发布版本不会被自动覆盖。更改代码后应创建新标签，不移动已发布的版本标签。日志/包均由根 `.gitignore` 排除；许可证、工作流和公开文档进入 Git。
 
 ## English
 
