@@ -29,7 +29,7 @@ def run(app, output: Path):
         assert len(window.pages) == 11
         assert "virtualserial" not in window.pages
         assert not window.settings.controller.enabled
-        findings.append("PASS 1.0 / 10 tools, settings pinned below navigation; virtual serial hidden; capture default off.")
+        findings.append("PASS 1.1 / 10 tools, settings pinned below navigation; virtual serial hidden; capture default off.")
         for key, *_ in MODULES:
             window.navigate(key)
             app.processEvents()

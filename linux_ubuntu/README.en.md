@@ -2,7 +2,7 @@
 
 # Device Debug Tools | Serial, Modbus, PLC & MQTT Debugging Toolbox
 
-The Python Qt edition of **Device Debug Tools** (设备联调工具) is implemented with **Python and PySide6 / Qt Widgets** for Ubuntu and is also runnable on Windows. Current version: **1.0**. Light theme by default, optional dark theme, and System settings pinned at the bottom. Serial, Modbus and PLC protocols are independent implementations; MQTT uses Eclipse Paho. No HslCommunication or paid vendor DLL is required.
+The Python Qt edition of **Device Debug Tools** (设备联调工具) is implemented with **Python and PySide6 / Qt Widgets** for Ubuntu and is also runnable on Windows. Current version: **1.1**. Light theme by default, optional dark theme, and System settings pinned at the bottom. Serial, Modbus and PLC protocols are independent implementations; MQTT uses Eclipse Paho. No HslCommunication or paid vendor DLL is required.
 
 ![Device Debug Tools · Python Qt workspace](docs/images/home.png)
 
@@ -37,6 +37,20 @@ Virtual serial remains hidden. Use existing `/dev/ttyUSB*`, `/dev/ttyACM*` or CO
 </details>
 
 ## Setup and run
+
+### Portable binaries
+
+Download from [V1.1 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1); no source checkout or Python installation is needed:
+
+| Archive | Platform | Entry point |
+| --- | --- | --- |
+| `LinkLab-1.1-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
+| `LinkLab-1.1-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
+| `LinkLab-1.1-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64 (glibc 2.39) | `./LinkLabQt` |
+
+On Linux, `uname -m` reports `x86_64` for AMD64 or `aarch64` for ARM64; ARM32 is not supported. Extract with `tar -xzf`, enter the directory and run `./LinkLabQt`. Keep the whole folder. Install the desktop libraries/fonts/OCR packages from the apt command below, but skip Python setup for portable builds. Windows Qt includes OCR engine/models.
+
+### Run from source
 
 Intended for Ubuntu **22.04 / 24.04 x64**, Python **3.10–3.13**. Actual verification was performed on Windows / Python 3.12; Ubuntu desktop/hardware validation is pending.
 
@@ -123,7 +137,7 @@ bash linux_ubuntu/scripts/test.sh
 python3 scripts/package-source.py
 ```
 
-Windows provides `linux_ubuntu/scripts/test.ps1`. Generated results go to `linux_ubuntu/artifacts/`; the combined source ZIP goes to `windows/artifacts/LinkLab-1.0-all-platforms-source.zip`. See [verification notes](docs/testing.en.md).
+Windows provides `linux_ubuntu/scripts/test.ps1`. Generated results go to `linux_ubuntu/artifacts/`; the combined source ZIP goes to `windows/artifacts/LinkLab-1.1-all-platforms-source.zip`. See [verification notes](docs/testing.en.md).
 
 The only Git ignore file is at the repository root, covering both platforms' build output, virtual environments, caches, logs, archives, secrets and local AI notes while retaining public documentation, screenshots and licenses.
 

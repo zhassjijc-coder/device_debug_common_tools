@@ -36,7 +36,7 @@ pause
 exit /b 1
 
 :help
-echo Device Debug Tools 1.0 - Windows launcher for the Python Qt edition
+echo Device Debug Tools 1.1 - Windows launcher for the Python Qt edition
 echo.
 echo Double-click run.bat, or run it from any CMD directory.
 echo   run.bat                Open Device Debug Tools without a console window.

@@ -2,7 +2,7 @@
 
 # 设备联调工具｜串口、Modbus、PLC、MQTT 调试工具箱
 
-**设备联调工具**的 Python Qt 版，面向 Ubuntu，使用 **Python + PySide6 / Qt Widgets** 实现，也可在 Windows 上运行。当前版本 **1.0**。默认白色主题，可切换深色；系统配置固定在侧栏底部。串口、Modbus 和 PLC 协议使用独立实现，MQTT 使用 Eclipse Paho；不依赖 HslCommunication 或付费厂家 DLL。
+**设备联调工具**的 Python Qt 版，面向 Ubuntu，使用 **Python + PySide6 / Qt Widgets** 实现，也可在 Windows 上运行。当前版本 **1.1**。默认白色主题，可切换深色；系统配置固定在侧栏底部。串口、Modbus 和 PLC 协议使用独立实现，MQTT 使用 Eclipse Paho；不依赖 HslCommunication 或付费厂家 DLL。
 
 ![设备联调工具 · Python Qt 工作台](docs/images/home.png)
 
@@ -37,6 +37,20 @@
 </details>
 
 ## 安装与运行
+
+### 直接运行便携版
+
+从 [V1.1 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1) 下载对应包，无需安装 Python 或下载源码：
+
+| 包名 | 系统/架构 | 入口 |
+| --- | --- | --- |
+| `LinkLab-1.1-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
+| `LinkLab-1.1-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
+| `LinkLab-1.1-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64（glibc 2.39） | `./LinkLabQt` |
+
+Linux 用 `uname -m` 查看架构：`x86_64` 选择 AMD64，`aarch64` 选择 ARM64（不支持 32 位 ARM）。用 `tar -xzf 包名.tar.gz` 解压并进入目录运行。保留整个文件夹；Linux 仍需安装下方 apt 命令中的系统库、字体及 OCR 组件，便携版无需执行 Python setup 脚本。Windows Qt 包已附带 OCR 引擎和模型。
+
+### 从源码运行
 
 建议 Ubuntu **22.04 / 24.04 x64**、Python **3.10–3.13**。当前实际验证环境为 Windows / Python 3.12，Ubuntu 请按下面步骤自行实测。
 
@@ -123,7 +137,7 @@ bash linux_ubuntu/scripts/test.sh
 python3 scripts/package-source.py
 ```
 
-Windows 使用 `linux_ubuntu/scripts/test.ps1`。输出位于 `linux_ubuntu/artifacts/`，综合源码包位于 `windows/artifacts/LinkLab-1.0-all-platforms-source.zip`。Qt 截图见 `docs/images/`；平台验证边界见 [测试记录](docs/testing.md)。
+Windows 使用 `linux_ubuntu/scripts/test.ps1`。输出位于 `linux_ubuntu/artifacts/`，综合源码包位于 `windows/artifacts/LinkLab-1.1-all-platforms-source.zip`。Qt 截图见 `docs/images/`；平台验证边界见 [测试记录](docs/testing.md)。
 
 Git 忽略文件仅在仓库根目录，排除两端的构建结果、`.venv`、Python 缓存、测试日志、发布包、私密配置和本地 AI 文档；保留源码、公开说明、截图及许可证。
 

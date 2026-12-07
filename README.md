@@ -2,7 +2,7 @@
 
 # 设备联调工具｜串口、Modbus、PLC、MQTT 调试工具箱
 
-**设备联调工具**面向上位机、嵌入式与物联网开发，将串口、TCP/UDP、Modbus、PLC、MQTT、网口配置与截图 OCR 集中在一个白色主题桌面工作台。当前版本统一为 **1.0**。
+**设备联调工具**面向上位机、嵌入式与物联网开发，将串口、TCP/UDP、Modbus、PLC、MQTT、网口配置与截图 OCR 集中在一个白色主题桌面工作台。当前版本统一为 **1.1**。
 
 | 版本 | 技术 | 入口与说明 |
 | --- | --- | --- |
@@ -41,6 +41,19 @@ scripts/package-source.py # 打包两个平台源码
 ```
 
 ## 开始使用
+
+### 直接下载 V1.1（无需源码）
+
+打开 [GitHub Releases / Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1)，选择对应包，完整解压后运行：
+
+| 下载 | 系统 | 运行文件 |
+| --- | --- | --- |
+| [Windows C# WPF](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.1/LinkLab-1.1-windows-x64-wpf.zip) | Windows 10/11 x64 | `LinkLab.exe` |
+| [Windows Python Qt](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.1/LinkLab-1.1-windows-x64-qt.zip) | Windows 10/11 x64 | `LinkLabQt.exe` |
+| [Linux Qt AMD64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.1/LinkLab-1.1-linux-amd64-qt.tar.gz) | Ubuntu 22.04/24.04 · Intel/AMD 64 位 | `./LinkLabQt` |
+| [Linux Qt ARM64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.1/LinkLab-1.1-linux-arm64-qt.tar.gz) | Ubuntu 24.04 · ARM 64 位 | `./LinkLabQt` |
+
+无需安装 Python 或 .NET SDK。Linux 包中为原生可执行文件（不是 `.exe`），用 `tar -xzf` 解压；系统库及 OCR 安装见平台说明。Windows 包保留整个目录，OCR 如缺少原生运行库请安装 VC++ x64 运行库。[构建与发布说明](docs/releases/build.md)。
 
 Windows 便携包位于 `windows/artifacts/`，保留完整解压目录运行 `LinkLab.exe`。源码构建命令在 [Windows README](windows/README.md)。移动程序目录后，可在系统配置中更新已有启动项。
 

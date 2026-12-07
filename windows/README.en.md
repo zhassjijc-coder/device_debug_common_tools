@@ -6,7 +6,7 @@ This is the `windows/` subproject. [Repository overview](../README.en.md) · [Ub
 
 The Windows edition of **Device Debug Tools** (设备联调工具) is a desktop toolkit for industrial communication, embedded systems, and IoT development. Debug serial ports, networks, Modbus, PLCs, and MQTT, with screenshot and OCR utilities in the same workspace.
 
-Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme available. Current version: **1.0**. The application UI is currently in Chinese.
+Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme available. Current version: **1.1**. The application UI is currently in Chinese.
 
 ![Device Debug Tools · Windows light-theme workspace](docs/images/home.png)
 
@@ -58,6 +58,8 @@ Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme a
 | Build from source | Windows and the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Use PowerShell 7+ for project scripts; initial package restore requires NuGet access |
 
 ## Quick start
+
+Prebuilt downloads are under [V1.1 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1): choose `LinkLab-1.1-windows-x64-wpf.zip` for C# or the Windows `-qt.zip` archive for Python Qt.
 
 **Portable build:** Extract `LinkLab-<version>-win-x64.zip` and run `LinkLab.exe` inside the extracted folder. Keep the entire folder together.
 

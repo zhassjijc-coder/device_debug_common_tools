@@ -4,7 +4,7 @@
 
 **设备联调工具**的 Windows 版，面向上位机、嵌入式和物联网开发。将串口、网络、Modbus、PLC、MQTT 和截图 OCR 集中在一个桌面工作台，减少调试时来回切换工具。
 
-基于 **.NET 10 + WPF + MVVM**，默认白色主题，支持深色切换。当前版本 **1.0**，应用界面为中文。
+基于 **.NET 10 + WPF + MVVM**，默认白色主题，支持深色切换。当前版本 **1.1**，应用界面为中文。
 
 这是仓库的 `windows/` 子项目。[返回仓库首页](../README.md) · [Ubuntu / Python Qt 版](../linux_ubuntu/README.md)。文档位于 `windows/docs/`，发布和验证输出位于 `windows/artifacts/`；Git 忽略规则统一放在仓库根目录 `.gitignore`。
 
@@ -58,6 +58,8 @@
 | 从源码开发 | Windows、[.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)；项目脚本使用 PowerShell 7+，首次还原需要访问 NuGet |
 
 ## 快速开始
+
+预编译版在 [V1.1 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1)，选择 `LinkLab-1.1-windows-x64-wpf.zip`；Windows Qt 则选同名 `-qt.zip` 包。
 
 **便携版：** 解压 `LinkLab-<版本>-win-x64.zip`，进入文件夹运行 `LinkLab.exe`。请保留完整目录，不要只复制 EXE。
 

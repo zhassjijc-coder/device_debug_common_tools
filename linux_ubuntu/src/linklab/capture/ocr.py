@@ -25,8 +25,11 @@ def png_bytes(image: QImage) -> bytes:
 def _windows_engine() -> tuple[Path, Path] | None:
     if sys.platform != "win32":
         return None
+    from .. import __version__
     workspace = Path(__file__).resolve().parents[4]
-    candidates = [workspace / "windows/src/LinkLab.App/bin/Release/net10.0-windows", workspace / "windows/artifacts/LinkLab-1.0-win-x64"]
+    candidates = [Path(sys.executable).resolve().parent,
+                  workspace / "windows/src/LinkLab.App/bin/Release/net10.0-windows",
+                  workspace / f"windows/artifacts/LinkLab-{__version__}-win-x64"]
     for base in candidates:
         library = base / "x64/tesseract50.dll"
         if library.exists() and (base / "tessdata/eng.traineddata").exists():

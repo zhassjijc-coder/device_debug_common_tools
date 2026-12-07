@@ -1,0 +1,2 @@
+# Build only; never needed by users of the portable packages.
+PyInstaller==6.22.3

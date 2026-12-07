@@ -81,6 +81,8 @@ class AutostartService:
         return '"' + value + '"'
 
     def command(self) -> list[str]:
+        if getattr(sys, "frozen", False):
+            return [sys.executable, "--background"]
         source = Path(__file__).resolve().parents[2]
         executable = Path(sys.executable)
         if self.platform == "win32" and executable.with_name("pythonw.exe").exists():
