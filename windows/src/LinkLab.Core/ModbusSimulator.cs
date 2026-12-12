@@ -14,10 +14,19 @@ public sealed class ModbusMemory
     private readonly object _sync = new();
     public event Action? Changed;
     public ushort Get(DataArea area, ushort address) { lock (_sync) return _areas[(int)area][address]; }
-    public void Set(DataArea area, ushort address, ushort value)
+    public ushort[] ReadRange(DataArea area, ushort address, int count)
     {
-        if (area is DataArea.Coils or DataArea.DiscreteInputs && value > 1) throw new ArgumentException("线圈与离散输入的值只能为 0 / 1。");
-        lock (_sync) _areas[(int)area][address] = value;
+        if (count < 1 || count > 65536 - address) throw new ArgumentOutOfRangeException(nameof(count));
+        lock (_sync) return _areas[(int)area].AsSpan(address, count).ToArray();
+    }
+    public void Set(DataArea area, ushort address, ushort value) => WriteRange(area, address, [value]);
+    public void WriteRange(DataArea area, ushort address, ReadOnlySpan<ushort> values)
+    {
+        if (values.IsEmpty || values.Length > 65536 - address) throw new ArgumentOutOfRangeException(nameof(values));
+        if (area is DataArea.Coils or DataArea.DiscreteInputs)
+            foreach (var value in values)
+                if (value > 1) throw new ArgumentException("线圈与离散输入的值只能为 0 / 1。");
+        lock (_sync) values.CopyTo(_areas[(int)area].AsSpan(address));
         Changed?.Invoke();
     }
     public byte[] Process(ReadOnlySpan<byte> pdu)
@@ -44,15 +53,16 @@ public sealed class ModbusMemory
         {
             if (fc is 1 or 2)
             {
-                byte[] packed = new byte[(quantity + 7) / 8];
-                for (int i = 0; i < quantity; i++) if (_areas[fc - 1][addr + i] != 0) packed[i / 8] |= (byte)(1 << (i % 8));
-                return [fc, (byte)packed.Length, .. packed];
+                int length = (quantity + 7) / 8;
+                var packed = new byte[length + 2]; packed[0] = fc; packed[1] = (byte)length;
+                for (int i = 0; i < quantity; i++) if (_areas[fc - 1][addr + i] != 0) packed[2 + i / 8] |= (byte)(1 << (i % 8));
+                return packed;
             }
             if (fc is 3 or 4)
             {
-                byte[] data = new byte[quantity * 2];
-                for (int i = 0; i < quantity; i++) BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(i * 2), _areas[fc - 1][addr + i]);
-                return [fc, (byte)data.Length, .. data];
+                var data = new byte[2 + quantity * 2]; data[0] = fc; data[1] = (byte)(quantity * 2);
+                for (int i = 0; i < quantity; i++) BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(2 + i * 2), _areas[fc - 1][addr + i]);
+                return data;
             }
             if (fc == 5) _areas[0][addr] = (ushort)(amount == 0 ? 0 : 1);
             if (fc == 6) _areas[2][addr] = (ushort)amount;

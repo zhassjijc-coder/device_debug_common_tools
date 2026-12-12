@@ -8,7 +8,7 @@ on:
       tag:
         description: Version tag (dry runs build the selected branch)
         required: true
-        default: V1.1
+        default: V1.2
       publish:
         description: Publish after all builds succeed (requires an existing matching tag)
         type: boolean

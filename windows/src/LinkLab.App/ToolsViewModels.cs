@@ -10,6 +10,21 @@ using Microsoft.Win32;
 
 namespace LinkLab.App;
 
+internal static class RecordExport
+{
+    public static Task Write(string path, Action<Stream> write) => Task.Run(() =>
+    {
+        string temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (stream) write(stream);
+            File.Move(temporary, path, true);
+        }
+        finally { File.Delete(temporary); }
+    });
+}
+
 public sealed class WorkbenchVm : PageVm
 {
     public QueryVm Query { get; } = new();
@@ -23,8 +38,10 @@ public sealed class WorkbenchVm : PageVm
     [Saved] public ChecksumKind Checksum { get; set; } = ChecksumKind.Crc16Modbus;
     public ChecksumKind[] Checksums { get; } = Enum.GetValues<ChecksumKind>();
     private string _frame = "01 03 00 00 00 0A C5 CD";
-    public string Frame { get => _frame; set { Set(ref _frame, value); Raise(nameof(LengthText)); } }
-    public string LengthText { get { try { return $"{ByteTools.ParseHex(Frame).Length} 字节 · 可编辑后发送"; } catch { return "HEX 格式待修正"; } } }
+    private byte[]? _parsed;
+    private byte[] Parsed => _parsed ??= ByteTools.ParseHex(Frame);
+    public string Frame { get => _frame; set { if (value == _frame) return; _parsed = null; Set(ref _frame, value); Raise(nameof(LengthText)); } }
+    public string LengthText { get { try { return $"{Parsed.Length} 字节 · 可编辑后发送"; } catch (FormatException) { return "HEX 格式待修正"; } } }
     private string _details = "站号 01 / 功能 03 / 地址 0000 / 数量 000A / CRC C5 CD";
     public string Details { get => _details; set => Set(ref _details, value); }
     public SessionChoice? SelectedSession { get; set; }
@@ -61,26 +78,35 @@ public sealed class WorkbenchVm : PageVm
     private async Task Send()
     {
         var choice = SelectedSession ?? throw new InvalidOperationException("请先在串口或网络模块建立连接，并选择目标连接。");
-        byte[] bytes = ByteTools.ParseHex(Frame);
+        byte[] bytes = Parsed;
         if (bytes.Length is < 1 or > 65507) throw new ArgumentException("报文长度应为 1–65507 字节。");
         await choice.Transport.SendAsync(bytes, SelectedPeer); Hub.Notice = $"已通过 {choice.Name} 发送 {bytes.Length} 字节";
     }
     private sealed record FrameTemplate(string Name, string Hex, string Description);
     private void Save()
     {
-        _ = ByteTools.ParseHex(Frame);
+        if (Parsed.Length is < 1 or > 65507) throw new ArgumentException("报文长度应为 1–65507 字节。");
         var dialog = new SaveFileDialog { Filter = "设备联调工具报文模板|*.json", FileName = "设备联调工具-报文模板.json" };
         if (dialog.ShowDialog() != true) return;
-        File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(new FrameTemplate(Path.GetFileNameWithoutExtension(dialog.FileName), Frame, Details), new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(new FrameTemplate(Path.GetFileNameWithoutExtension(dialog.FileName), ByteTools.Hex(Parsed), Details), new JsonSerializerOptions { WriteIndented = true }));
         Hub.Notice = "模板已保存";
     }
     private void Load()
     {
         var dialog = new OpenFileDialog { Filter = "设备联调工具报文模板|*.json" }; if (dialog.ShowDialog() != true) return;
         if (new FileInfo(dialog.FileName).Length > 2_000_000) throw new ArgumentException("模板文件过大。");
-        var template = JsonSerializer.Deserialize<FrameTemplate>(File.ReadAllText(dialog.FileName)) ?? throw new FormatException("模板内容为空。");
-        _ = ByteTools.ParseHex(template.Hex); Mode = 2; Custom = template.Hex; Checksum = ChecksumKind.None;
-        Raise(nameof(Custom)); Raise(nameof(Checksum)); Frame = template.Hex; Details = template.Description; Hub.Notice = "模板已载入";
+        ApplyTemplate(File.ReadAllText(dialog.FileName));
+    }
+    internal void ApplyTemplate(string json)
+    {
+        var item = JsonSerializer.Deserialize<FrameTemplate>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        if (string.IsNullOrWhiteSpace(item?.Hex)) throw new FormatException("报文模板缺少 HEX 内容。");
+        var bytes = ByteTools.ParseHex(item.Hex);
+        if (bytes.Length is < 1 or > 65507) throw new FormatException("报文长度应为 1–65507 字节。");
+        Mode = 2; Custom = ByteTools.Hex(bytes); Checksum = ChecksumKind.None;
+        Raise(nameof(Custom)); Raise(nameof(Checksum)); Frame = Custom;
+        Details = item.Description ?? "从模板载入的 HEX 报文";
+        Hub.Notice = "模板已载入";
     }
 }
 
@@ -89,8 +115,8 @@ public sealed class MonitorVm : PageVm
     public ICollectionView View { get; }
     private string _filter = "", _direction = "全部", _display = "HEX";
     private bool _paused;
-    public string Filter { get => _filter; set { Set(ref _filter, value); View.Refresh(); } }
-    public string Direction { get => _direction; set { Set(ref _direction, value); View.Refresh(); } }
+    public string Filter { get => _filter; set { if (Set(ref _filter, value)) View.Refresh(); } }
+    public string Direction { get => _direction; set { if (Set(ref _direction, value)) View.Refresh(); } }
     public string Display { get => _display; set => Set(ref _display, value); }
     public string[] Directions { get; } = ["全部", "TX", "RX", "ERR"];
     public string[] Displays { get; } = ["HEX", "文本"];
@@ -108,8 +134,8 @@ public sealed class MonitorVm : PageVm
     public string NumberResult { get => _numberResult; set => Set(ref _numberResult, value); }
     public Command PauseCommand { get; }
     public Command ClearCommand { get; }
-    public Command ExportCommand { get; }
-    public Command ImportCommand { get; }
+    public AsyncCommand ExportCommand { get; }
+    public AsyncCommand ImportCommand { get; }
     public Command AnalyzeCommand { get; }
     public Command ChecksumsCommand { get; }
     public Command NumberCommand { get; }
@@ -117,9 +143,9 @@ public sealed class MonitorVm : PageVm
     public MonitorVm(Hub hub) : base(hub)
     {
         View = new ListCollectionView(hub.Logs);
-        View.Filter = o => o is LogRow x && (Direction == "全部" || x.Direction == Direction) && (string.IsNullOrWhiteSpace(Filter) || $"{x.Hex} {x.Text} {x.Source} {x.Peer} {x.Note}".Contains(Filter, StringComparison.OrdinalIgnoreCase));
+        View.Filter = item => item is LogRow row && (Direction == "全部" || row.Direction == Direction) && row.Matches(Filter);
         PauseCommand = new(() => Paused = !Paused); ClearCommand = new(hub.Clear);
-        ExportCommand = new(() => Safe(Export)); ImportCommand = new(() => Safe(Import));
+        ExportCommand = Async(Export); ImportCommand = Async(Import);
         AnalyzeCommand = new(() => Safe(() => Details = ModbusProtocol.Describe(ByteTools.ParseHex(Input), Protocol == 1)));
         ChecksumsCommand = new(() => Safe(Checksums)); NumberCommand = new(() => Safe(Number));
         CopyCommand = new(() => Safe(() => Clipboard.SetText(Input)));
@@ -135,27 +161,43 @@ public sealed class MonitorVm : PageVm
         int value = ByteTools.Number(NumberInput); uint raw = unchecked((uint)value);
         NumberResult = $"十进制：{value}\nHEX：0x{raw:X8}\n二进制：{Convert.ToString(value, 2).PadLeft(32, '0')}\n小端：{ByteTools.Hex(BitConverter.GetBytes(value))}\n大端：{ByteTools.Hex(BitConverter.GetBytes(value).Reverse().ToArray())}";
     }
-    private void Export()
+    private async Task Export()
     {
         var dialog = new SaveFileDialog { Filter = "CSV 表格|*.csv|JSON 报文记录|*.json", FileName = $"设备联调工具-{DateTime.Now:yyyyMMdd-HHmmss}.csv" };
         if (dialog.ShowDialog() != true) return;
+        Hub.Flush();
         var rows = View.Cast<LogRow>().ToArray();
-        if (Path.GetExtension(dialog.FileName).Equals(".json", StringComparison.OrdinalIgnoreCase)) File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(rows.Select(x => x.Entry), new JsonSerializerOptions { WriteIndented = true }));
-        else
-        {
-            static string Csv(string s) { if (s.Length > 0 && "=+-@\t\r".Contains(s[0])) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; }
-            var csv = new StringBuilder("时间,模块,方向,对端,字节数,HEX,文本,备注\r\n");
-            foreach (var r in rows) csv.AppendLine(string.Join(",", new[] { r.Entry.Time.ToString("O"), r.Source, r.Direction, r.Peer, r.Length.ToString(), r.Hex, r.Text, r.Note }.Select(Csv)));
-            File.WriteAllText(dialog.FileName, csv.ToString(), new UTF8Encoding(true));
-        }
+        Hub.Notice = "正在导出通信记录…";
+        await WriteRows(dialog.FileName, rows);
         Hub.Notice = $"已导出当前筛选的 {rows.Length} 条记录";
     }
-    private void Import()
+    internal static Task WriteRows(string path, LogRow[] rows) => RecordExport.Write(path, stream =>
+    {
+        if (Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
+            JsonSerializer.Serialize(stream, rows.Select(row => row.Entry), new JsonSerializerOptions { WriteIndented = true });
+        else
+        {
+            static string Csv(string value) { if (value.Length > 0 && "=+-@\t\r\n".Contains(value[0])) value = "'" + value; return "\"" + value.Replace("\"", "\"\"") + "\""; }
+            using var csv = new StreamWriter(stream, new UTF8Encoding(true), leaveOpen: true);
+            csv.WriteLine("时间,模块,方向,对端,字节数,HEX,文本,备注");
+            foreach (var row in rows) csv.WriteLine(string.Join(",", new[] { row.Entry.Time.ToString("O"), row.Source, row.Direction, row.Peer, row.Length.ToString(), row.Hex, row.Text, row.Note }.Select(Csv)));
+        }
+    });
+    private async Task Import()
     {
         var dialog = new OpenFileDialog { Filter = "设备联调工具 JSON 报文记录|*.json" }; if (dialog.ShowDialog() != true) return;
         if (new FileInfo(dialog.FileName).Length > 32_000_000) throw new ArgumentException("导入文件最大为 32 MB。");
-        var rows = JsonSerializer.Deserialize<WireEvent[]>(File.ReadAllText(dialog.FileName)) ?? [];
-        foreach (var e in rows.TakeLast(2000)) if (e.Data is not null) Hub.Record(e with { Source = "导入 · " + e.Source });
-        Hub.Notice = $"已载入 {Math.Min(rows.Length, 2000)} 条离线记录（数据不会发送）";
+        string path = dialog.FileName;
+        var rows = await Task.Run(() =>
+        {
+            using var stream = File.OpenRead(path);
+            return (JsonSerializer.Deserialize<WireEvent[]>(stream) ?? []).TakeLast(2000).ToArray();
+        });
+        if (rows.Any(row => row?.Data is null || row.Direction is null || row.Peer is null || row.Note is null || row.Source is null))
+            throw new FormatException("记录缺少必要字段，请检查 JSON 文件。");
+        if (rows.Sum(row => (long)row.Data.Length) > 16 * 1024 * 1024) throw new FormatException("导入记录的原始数据超过 16 MiB。");
+        foreach (var row in rows) Hub.Record(row with { Source = "导入 · " + row.Source }, 0);
+        Hub.Flush();
+        Hub.Notice = $"已载入 {rows.Length} 条离线记录（不计入收发字节）";
     }
 }

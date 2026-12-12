@@ -1,6 +1,6 @@
 # 二进制打包与发布 / Binary builds and releases
 
-V1.1 的四个包从同一 Git 标签构建，在 GitHub Release 的 **Assets** 下载，不把发布文件提交到 Git。
+V1.2 的四个包从同一 Git 标签构建，在 GitHub Release 的 **Assets** 下载，不把发布文件提交到 Git。
 
 | 包 | 原生构建环境 | 用户入口 |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ python scripts/bundle-qt.py
 Windows Qt 若需要附带 OCR，先构建 WPF，再运行：
 
 ```powershell
-python scripts/bundle-qt.py --ocr-from windows/artifacts/LinkLab-1.1-win-x64
+python scripts/bundle-qt.py --ocr-from windows/artifacts/LinkLab-1.2-win-x64
 ```
 
 Qt 输出位于 `linux_ubuntu/artifacts/release-assets/`，临时构建目录不会上传。构建脚本会从打包目录运行实际可执行程序的离线 UI 自检；失败则不生成发布压缩包。
@@ -31,7 +31,7 @@ Qt 输出位于 `linux_ubuntu/artifacts/release-assets/`，临时构建目录不
 ## GitHub 发布
 
 1. 同步 WPF `Version`、Qt `__version__` 和 `pyproject.toml`，并准备 `docs/releases/V<版本>.md`。
-2. 提交并推送源码，然后创建、推送标签（本版为 `V1.1`）。
+2. 提交并推送源码，然后创建、推送标签（本版为 `V1.2`）。
 3. `.github/workflows/release.yml` 分别在 Windows、Linux AMD64 和 Linux ARM64 构建、测试。
 4. 所有构建成功后，检查四个包、Windows PE / Linux ELF 架构与执行权限，生成 `SHA256SUMS.txt`，上传至草稿 Release，再发布为最新版本。任一构建失败则不发布。
 

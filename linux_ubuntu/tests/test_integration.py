@@ -5,6 +5,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from pathlib import Path
+import json
+import tempfile
 import socket
 import struct
 import threading
@@ -17,6 +19,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from linklab.ui.main_window import MainWindow
+from linklab.services.export import write_records
 from linklab.ui.theme import configure_font, stylesheet
 from linklab.protocols.modbus import ModbusServer
 from linklab.protocols.plc import PlcClient, PlcServer, _frame
@@ -158,7 +161,8 @@ class QtIntegrationTests(unittest.TestCase):
         wait(lambda: not page.busy, message=f"{type(page).__name__} stayed busy")
 
     def test_startup_is_passive_and_test_mode_never_saves(self):
-        with patch("pathlib.Path.write_text", side_effect=AssertionError("Unexpected settings write")), \
+        with patch("serial.tools.list_ports.comports", side_effect=AssertionError("Unexpected serial enumeration")), \
+             patch("pathlib.Path.write_text", side_effect=AssertionError("Unexpected settings write")), \
              patch.object(NetworkTransport, "start", side_effect=AssertionError("Unexpected network start")) as network, \
              patch.object(SerialTransport, "start", side_effect=AssertionError("Unexpected serial start")) as serial, \
              patch.object(ModbusServer, "start", side_effect=AssertionError("Unexpected Modbus start")) as modbus, \
@@ -169,11 +173,26 @@ class QtIntegrationTests(unittest.TestCase):
             self.assertEqual(window.hub.connections, {})
             self.assertFalse(window.settings.controller.enabled)
             self.assertIsNone(window.tray)
+            self.assertEqual(set(window.pages), {"home", "settings"})
             self.assertNotIn("virtualserial", window.pages)
             window.save_state()
             QTest.qWait(100)
             network.assert_not_called(); serial.assert_not_called()
             modbus.assert_not_called(); plc.assert_not_called()
+
+    def test_close_cancels_discovery_without_waiting_for_the_search_timeout(self):
+        window = self.window()
+        page = window.pages["netconfig"]
+        started = threading.Event()
+        def discover(*args, cancel, **kwargs):
+            started.set()
+            cancel.wait(8)
+            return []
+        with patch.object(page.client, "discover", discover):
+            page.search()
+            wait(started.is_set)
+            window.close()
+            wait(lambda: window._closed, timeout=2)
 
     def test_modbus_buttons_read_write_and_poll_stop(self):
         window = self.window()
@@ -211,6 +230,32 @@ class QtIntegrationTests(unittest.TestCase):
         window.close()
         wait(lambda: window._closed)
         released(port)
+
+    def test_modbus_reconfigure_polling_and_read_display(self):
+        window = self.window()
+        sim, master = window.pages["simulator"], window.pages["master"]
+        sim.port.setValue(0)
+        sim.start(); self.idle(sim)
+        master.port.setValue(sim.server.bound_port)
+        master.poll.setChecked(True); self.idle(master)
+        master.interval.setValue(300)
+        self.assertEqual(master.polling.interval(), 300)
+        master.unit.setValue(2)
+        self.assertFalse(master.polling.isActive())
+        self.assertIsNone(master.client)
+        master.type.setCurrentText("UInt32")
+        master.show_values(10, [1, 2, 3])
+        self.assertEqual(master.result.rowCount(), 2)
+        self.assertEqual(master.result.item(0, 2).text(), "65538")
+        self.assertIn("需 2", master.result.item(1, 2).text())
+        master.order.setCurrentText("CDAB")
+        first = master.result.item(0, 2)
+        self.assertEqual(first.text(), "131073")
+        master.show_values(10, [1, 2, 3, 4])
+        self.assertIs(first, master.result.item(0, 2))
+        self.assertEqual(master.result.item(1, 2).text(), "262147")
+        master.show_values(10, [1, 0], 1)
+        self.assertEqual(master.result.item(1, 2).text(), "OFF · 0")
 
     def test_plc_loopback_buttons_each_vendor_and_memory(self):
         window = self.window()
@@ -486,6 +531,103 @@ class QtIntegrationTests(unittest.TestCase):
                     self.assertEqual(len(connected), 1)
                     self.assertFalse(connected[0].connected)
                     wait(lambda: server.client_count == 0)
+
+    def test_monitor_retention_filter_pause_and_snapshot_export(self):
+        window = self.window()
+        hub, page = window.hub, window.pages["monitor"]
+        hub.MAX_BYTES = 1024
+        hub.log("one", "RX", b"x" * 1024, byte_count=2**31)
+        hub.log("two", "TX", b"a" * 500 + b"tail", "=test")
+        hub.log("three", "RX", b"other")
+        self.assertEqual((hub.rx, hub.evicted), (2**31 + 5, 1))
+        self.assertEqual(page.grid.rowCount(), 0)
+        window.navigate("monitor")
+        page.filter.setText("tail"); wait(lambda: page.grid.rowCount() == 1)
+        page.grid.selectRow(0)
+        self.assertIn("tail", page.details.toPlainText())
+        page.paused.setChecked(True)
+        hub.log("four", "TX", b"tail")
+        page.refresh(); self.assertEqual(page.grid.rowCount(), 1)
+        page.paused.setChecked(False)
+        self.assertEqual(page.grid.rowCount(), 2)
+        self.assertEqual(page.grid.currentRow(), 0)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "records.json"
+            with patch("linklab.ui.tools_pages.QFileDialog.getSaveFileName", return_value=(str(path), "")):
+                page.export("json")
+            page.clear(); self.idle(page)
+            records = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual([e["text"] for e in records], ["a" * 500 + "tail", "tail"])
+            def broken():
+                yield {"x": "ok"}
+                raise OSError("write failed")
+            with self.assertRaises(OSError):
+                write_records(path, "json", ("x",), broken())
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), records)
+            self.assertEqual(list(Path(temp).iterdir()), [path])
+            write_records(path, "csv", ("x",), [{"x": "=1+1"}])
+            self.assertIn("'=1+1", path.read_text(encoding="utf-8-sig"))
+        self.assertEqual((hub.tx, hub.rx, hub.evicted, page.grid.rowCount()), (0, 0, 0, 0))
+
+    def test_workbench_large_wpf_template_round_trip_and_edit(self):
+        window = self.window()
+        page = window.pages["workbench"]
+        payload = bytes(range(256)) * 64
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "frame.json"
+            path.write_text(json.dumps({"Name": "wpf", "Hex": payload.hex(" "), "Description": "demo"}), encoding="utf-8")
+            with patch("linklab.ui.tools_pages.QFileDialog.getOpenFileName", return_value=(str(path), "")):
+                page.load_template()
+            page.generate()
+            self.assertEqual(bytes.fromhex(page.frame.toPlainText()), payload)
+            page.frame.setPlainText("ff;01")
+            with patch("linklab.ui.tools_pages.QFileDialog.getSaveFileName", return_value=(str(path), "")):
+                page.save_template()
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["hex"], "FF 01")
+
+    def test_udp_burst_echo_does_not_need_ui_pump(self):
+        window = self.window()
+        page = window.pages["network"]
+        page.mode.setCurrentText("UDP"); page.local_host.setText("127.0.0.1")
+        page.auto_reply.setCurrentIndex(1)
+        page.connect_network(); self.idle(page)
+        self.assertIn(f":{page.session.bound_port}", page.status.text())
+        self.assertFalse(page.mode.isEnabled())
+        packets = [bytes([n]) * 32 for n in range(32)]
+        with socket.socket(type=socket.SOCK_DGRAM) as peer:
+            peer.settimeout(2)
+            for packet in packets:
+                peer.sendto(packet, ("127.0.0.1", page.session.bound_port))
+            self.assertCountEqual([peer.recv(64) for _ in packets], packets)
+        wait(lambda: window.hub.tx == 1024 and page.output.toPlainText())
+        self.assertEqual(window.hub.rx, 1024)
+
+    def test_serial_enumeration_failure_preserves_entered_port(self):
+        page = self.window().pages["serial"]
+        page.port.setCurrentText("COM99")
+        with patch("linklab.ui.communication_pages.list_ports.comports", side_effect=OSError("unplugged")):
+            page.refresh_ports()
+        self.assertEqual(page.port.currentText(), "COM99")
+        self.assertIn("unplugged", page.status.text())
+        self.assertTrue(page.port.isEnabled())
+
+    def test_tcp_unexpected_disconnect_and_immediate_reconnect(self):
+        window = self.window()
+        page = window.pages["network"]
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0)); listener.listen(); listener.settimeout(2)
+            page.port.setValue(listener.getsockname()[1])
+            for attempt in range(2):
+                page.connect_network(); self.idle(page)
+                with listener.accept()[0] as peer:
+                    host, port = peer.getpeername()
+                    self.assertIn(f"本地 {host}:{port}", page.status.text())
+                    peer.sendall(b"hello")
+                wait(lambda: page.session is None and window.hub.rx == (attempt + 1) * 5)
+                self.assertNotIn(page.source, window.hub.connections)
+                self.assertTrue(page.open_button.isEnabled())
+                self.assertTrue(page.mode.isEnabled())
+                self.assertIn("断开", page.status.text())
 
     def test_network_tcp_udp_workbench_and_monitor(self):
         receiver, sender = self.window(), self.window()

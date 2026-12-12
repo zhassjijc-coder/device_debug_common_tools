@@ -6,7 +6,7 @@ This is the `windows/` subproject. [Repository overview](../README.en.md) · [Ub
 
 The Windows edition of **Device Debug Tools** (设备联调工具) is a desktop toolkit for industrial communication, embedded systems, and IoT development. Debug serial ports, networks, Modbus, PLCs, and MQTT, with screenshot and OCR utilities in the same workspace.
 
-Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme available. Current version: **1.1**. The application UI is currently in Chinese.
+Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme available. Current version: **1.2**. The application UI is currently in Chinese.
 
 ![Device Debug Tools · Windows light-theme workspace](docs/images/home.png)
 
@@ -59,7 +59,7 @@ Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme a
 
 ## Quick start
 
-Prebuilt downloads are under [V1.1 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1): choose `LinkLab-1.1-windows-x64-wpf.zip` for C# or the Windows `-qt.zip` archive for Python Qt.
+Prebuilt downloads are under [V1.2 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2): choose `LinkLab-1.2-windows-x64-wpf.zip` for C# or the Windows `-qt.zip` archive for Python Qt.
 
 **Portable build:** Extract `LinkLab-<version>-win-x64.zip` and run `LinkLab.exe` inside the extracted folder. Keep the entire folder together.
 
@@ -94,6 +94,9 @@ Build outputs are placed in `artifacts/`. To try PLC reads/writes without hardwa
 
 ## Usage notes
 
+- The traffic monitor keeps up to 2,000 recent records or 16 MiB of raw data, evicting the oldest records when either limit is reached. Select a row to inspect its cached contents. CSV and JSON exports run in the background using the current filter. Imported records do not count towards live traffic totals.
+- The frame builder accepts HEX templates from the Qt edition. Templates contain complete frames, so importing one turns off automatic checksum appending.
+- The MQTT list keeps the latest 500 messages and up to 64 KiB of each received payload. Byte counters use the original size. MQTT exports flag truncated payloads.
 - Set the PLC client address and port, then click **连接 PLC** (Connect PLC). S7/FINS handshakes are verified; MC 3E reports TCP connectivity. Failures appear beside the connection controls, and the timeout can be adjusted before retrying. Connecting does not read or write PLC memory; read/write actions can still connect on demand.
 - PLC simulators implement communication and memory access, not ladder logic. S7-1200/1500 requires PUT/GET access and non-optimized DBs. Device models, firmware, and serial timing still require hardware validation.
 - MQTT debugging requires an external broker. Connection and client-certificate passwords are excluded from saved templates.

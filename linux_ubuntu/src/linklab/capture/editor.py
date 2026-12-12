@@ -382,6 +382,9 @@ class CaptureOverlay(QWidget):
         self._update_ui()
 
     def selected_image(self, annotated=True) -> QImage:
+        return self._selection_images(annotated)[0]
+
+    def _selection_images(self, annotated: bool) -> tuple[QImage, QImage]:
         self.commit_text()
         rect = self.selection
         if rect.width() < 2 or rect.height() < 2:
@@ -391,15 +394,16 @@ class CaptureOverlay(QWidget):
         right, bottom = math.ceil(source_rect.right() * sx), math.ceil(source_rect.bottom() * sy)
         raw = source.copy(QRect(left, top, right - left, bottom - top)).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
         raw.setDevicePixelRatio(1)
+        result = QImage(raw)  # Only detach the shared pixel buffer when drawing marks.
         if annotated and self.marks:
-            painter = QPainter(raw)
+            painter = QPainter(result)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.translate(source_rect.left() * sx - left, source_rect.top() * sy - top)
             painter.scale(sx, sy)
             for mark in self.marks:
                 _draw_mark(painter, mark)
             painter.end()
-        return raw
+        return result, raw
 
     def _crop_source(self):
         for geometry, image in self.frame.screens:
@@ -411,8 +415,7 @@ class CaptureOverlay(QWidget):
     def finish(self, action):
         if self.selection.width() < 2 or self.selection.height() < 2:
             return
-        original = self.selected_image(False)
-        image = self.selected_image(True)
+        image, original = self._selection_images(True)
         self.close()
         self.completed.emit(image, original, action)
 
@@ -738,7 +741,8 @@ class CaptureSession(QObject):
 class PinnedImageWindow(QWidget):
     def __init__(self, image: QImage, copy, recognize, parent=None):
         super().__init__(parent, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
-        self.image = image.copy()
+        self.image = QImage(image)
+        self._render_size = None
         self.scale = 1.0
         self._drag = None
         self.setWindowTitle(f"{APP_NAME} · 贴图 · 拖动移动 · 滚轮缩放 · Ctrl+滚轮透明度 · Esc 关闭")
@@ -779,10 +783,13 @@ class PinnedImageWindow(QWidget):
                   max(1, screen.height() * .9 - chrome_height) * ratio / self.image.height())
         maximum = min(8., fit)
         self.scale = max(min(.01, maximum), min(maximum, float(scale)))
-        pixmap = QPixmap.fromImage(self.image).scaled(max(1, round(self.image.width() * self.scale)), max(1, round(self.image.height() * self.scale)), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        pixmap.setDevicePixelRatio(ratio)
-        self.picture.setPixmap(pixmap)
-        self.picture.setFixedSize(max(1, round(pixmap.width() / ratio)), max(1, round(pixmap.height() / ratio)))
+        width, height = max(1, round(self.image.width() * self.scale)), max(1, round(self.image.height() * self.scale))
+        if self._render_size != (width, height, ratio):
+            pixmap = QPixmap.fromImage(self.image.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            pixmap.setDevicePixelRatio(ratio)
+            self.picture.setPixmap(pixmap)
+            self.picture.setFixedSize(max(1, round(pixmap.width() / ratio)), max(1, round(pixmap.height() / ratio)))
+            self._render_size = (width, height, ratio)
         self.zoom_label.setText(f"{self.scale * 100:.1f}% · 滚轮缩放")
         self.layout().activate()
         self.setFixedSize(self.layout().sizeHint())
@@ -879,8 +886,8 @@ class CaptureController(QObject):
             return False
 
     def set_image(self, image: QImage, original: QImage | None = None):
-        self.last_image = image.copy()
-        self.original_image = (original if original is not None else image).copy()
+        self.last_image = QImage(image)
+        self.original_image = QImage(original if original is not None else image)
         self.image_changed.emit(self.last_image)
 
     def capture(self):
@@ -1025,7 +1032,7 @@ class CaptureController(QObject):
         self._recognizing = True
         self._ocr_cancel.clear()
         self._notice("正在本机识别文字，图片不会上传…")
-        source = image.copy()
+        source = QImage(image)
         language = self.settings.get("ocr_language", "chi_sim+eng")
 
         def work():

@@ -2,7 +2,7 @@
 
 # Device Debug Tools | Serial, Modbus, PLC & MQTT Debugging Toolbox
 
-**Device Debug Tools** (设备联调工具) is a desktop communication workbench for embedded, industrial and IoT development. Serial, TCP/UDP, Modbus, PLC, MQTT, device configuration and local screenshot/OCR tools share a light-themed workspace. Both editions remain at **1.1**.
+**Device Debug Tools** (设备联调工具) is a desktop communication workbench for embedded, industrial and IoT development. Serial, TCP/UDP, Modbus, PLC, MQTT, device configuration and local screenshot/OCR tools share a light-themed workspace. Both editions are at **1.2**.
 
 | Edition | Stack | Guide |
 | --- | --- | --- |
@@ -42,16 +42,16 @@ scripts/package-source.py # source archive for both editions
 
 ## Getting started
 
-### Download V1.1 binaries
+### Download V1.2 binaries
 
-Open [GitHub Releases / Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1), download and extract the entire matching archive:
+Open [GitHub Releases / Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2), download and extract the entire matching archive:
 
 | Download | Platform | Run |
 | --- | --- | --- |
-| [Windows C# WPF](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.1/LinkLab-1.1-windows-x64-wpf.zip) | Windows 10/11 x64 | `LinkLab.exe` |
-| [Windows Python Qt](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.1/LinkLab-1.1-windows-x64-qt.zip) | Windows 10/11 x64 | `LinkLabQt.exe` |
-| [Linux Qt AMD64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.1/LinkLab-1.1-linux-amd64-qt.tar.gz) | Ubuntu 22.04/24.04 · Intel/AMD 64-bit | `./LinkLabQt` |
-| [Linux Qt ARM64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.1/LinkLab-1.1-linux-arm64-qt.tar.gz) | Ubuntu 24.04 · ARM 64-bit | `./LinkLabQt` |
+| [Windows C# WPF](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.2/LinkLab-1.2-windows-x64-wpf.zip) | Windows 10/11 x64 | `LinkLab.exe` |
+| [Windows Python Qt](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.2/LinkLab-1.2-windows-x64-qt.zip) | Windows 10/11 x64 | `LinkLabQt.exe` |
+| [Linux Qt AMD64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.2/LinkLab-1.2-linux-amd64-qt.tar.gz) | Ubuntu 22.04/24.04 · Intel/AMD 64-bit | `./LinkLabQt` |
+| [Linux Qt ARM64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.2/LinkLab-1.2-linux-arm64-qt.tar.gz) | Ubuntu 24.04 · ARM 64-bit | `./LinkLabQt` |
 
 No Python installation or .NET SDK is needed. The Linux package contains a native executable without an `.exe` suffix; extract with `tar -xzf` and install the system/OCR packages listed in the platform guide. Keep the full Windows directory; OCR may require the VC++ x64 runtime. See [build and release notes](docs/releases/build.md).
 

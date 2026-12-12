@@ -24,6 +24,8 @@ class MasterPage(Page):
     def __init__(self, hub, parent=None):
         super().__init__(hub, parent)
         self.client = None
+        self._last_read = None
+        self._rendered = None
         self.polling = QTimer(self)
         self.polling.timeout.connect(self.execute)
         card = self.card("01  Modbus 主站", "RTU 使用已有串口；TCP 地址按协议从 0 起算，寄存器显示支持字节序转换。")
@@ -48,12 +50,30 @@ class MasterPage(Page):
         self.order = combo(["ABCD", "BADC", "CDAB", "DCBA"])
         self.poll = QCheckBox("持续读取")
         self.poll.toggled.connect(self.toggle_poll)
+        self.interval.valueChanged.connect(self.polling.setInterval)
+        for field in (self.host, self.serial):
+            field.textChanged.connect(self._endpoint_changed)
+        for field in (self.port, self.unit, self.baud):
+            field.valueChanged.connect(self._endpoint_changed)
+        for field in (self.mode, self.parity, self.stopbits):
+            field.currentIndexChanged.connect(self._endpoint_changed)
         card.addLayout(form(功能码=self.function, 起始地址=self.address, 数量=self.count, 写入值=self.values))
         card.addLayout(row(button("执行一次", self.execute, True), self.poll, self.interval, "毫秒", self.type, self.order))
         self.result = table(["地址", "原始值", "转换值"], empty_text="尚未读取寄存器", empty_hint="设置功能码和地址，点击执行一次查看结果。")
         configure_columns(self.result, [130, None, None])
+        self.type.currentIndexChanged.connect(self._render_values)
+        self.order.currentIndexChanged.connect(self._render_values)
         card.addWidget(self.result)
         self.layout.addStretch()
+
+    def _endpoint_changed(self):
+        if self.client is not None:
+            self.disconnect_session()
+            self.hub.set_notice("Modbus 连接参数已变更，下一次读写将使用新参数")
+
+    def operation_failed(self, message):
+        super().operation_failed(message)
+        self.disconnect_session()
 
     def connect_client(self):
         if self.busy:
@@ -66,6 +86,7 @@ class MasterPage(Page):
                 baudrate=self.baud.value(), parity=self.parity.currentText(), stopbits=int(self.stopbits.currentText()), on_traffic=lambda direction, data, peer="": self.hub.log("Modbus 主站", direction, data, peer))
             self.hub.set_notice("Modbus 参数已就绪，执行读写时建立连接")
         except Exception as exc:
+            self.poll.setChecked(False)
             self.hub.set_notice(str(exc))
 
     def toggle_poll(self, enabled):
@@ -99,28 +120,56 @@ class MasterPage(Page):
                     return client.read(function, address, count)
                 client.write(function, address, values)
                 return values
-            self.submit(operation, lambda values: self.show_values(address, values))
+            def completed(result):
+                if self.client is client:
+                    self.show_values(address, result, function)
+            self.submit(operation, completed)
         except Exception as exc:
             self.hub.set_notice(str(exc))
 
-    def show_values(self, address, values):
-        self.result.setRowCount(len(values))
-        for index, value in enumerate(values):
-            converted = str(value)
-            try:
-                if self.type.currentText() == "HEX":
-                    converted = f"0x{int(value):04X}"
-                elif self.type.currentText() not in ("UInt16", "HEX"):
-                    raw = b"".join(int(v).to_bytes(2, "big") for v in values[index:])
-                    converted = str(codec.unpack_values(raw[:4] if "32" in self.type.currentText() else raw[:2], self.type.currentText(), self.order.currentText())[0])
-            except (ValueError, IndexError):
-                converted = "—"
-            for column, item in enumerate((address + index, value, converted)):
-                set_cell(self.result, index, column, item, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    def show_values(self, address, values, function=3):
+        self._last_read = address, tuple(values), function
+        self._render_values()
         self.hub.set_notice(f"Modbus 操作完成，{len(values)} 个值")
 
+    def _render_values(self):
+        if self._last_read is None:
+            return
+        address, values, function = self._last_read
+        kind = "Bool" if function in (1, 2, 5, 15) else self.type.currentText()
+        order = self.order.currentText()
+        layout = address, kind, order
+        previous = self._rendered[1] if self._rendered and self._rendered[0] == layout else ()
+        if values == previous:
+            return
+        step = 2 if kind.endswith("32") else 1
+        self.result.setUpdatesEnabled(False)
+        try:
+            self.result.setRowCount((len(values) + step - 1) // step)
+            for index in range(0, len(values), step):
+                words = values[index:index + step]
+                if words == previous[index:index + step]:
+                    continue
+                raw = " / ".join(map(str, words))
+                if len(words) < step:
+                    converted = "需 2 个寄存器"
+                elif kind == "Bool":
+                    converted = "ON · 1" if words[0] else "OFF · 0"
+                elif kind == "HEX":
+                    converted = f"0x{words[0]:04X}"
+                elif kind == "UInt16":
+                    converted = raw
+                else:
+                    data = b"".join(word.to_bytes(2, "big") for word in words)
+                    converted = str(codec.unpack_values(data, kind, order)[0])
+                for column, item in enumerate((address + index, raw, converted)):
+                    set_cell(self.result, index // step, column, item, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            self._rendered = layout, values
+        finally:
+            self.result.setUpdatesEnabled(True)
+
     def disconnect_session(self):
-        self.poll.setChecked(False) if hasattr(self, "poll") else None
+        self.poll.setChecked(False)
         self.polling.stop()
         client, self.client = self.client, None
         if client:
@@ -288,6 +337,7 @@ class PlcPage(Page):
         self.poll = QCheckBox("连续监视")
         self.interval = spin(1000, 100, 3600000)
         self.poll.toggled.connect(self._toggle_poll)
+        self.interval.valueChanged.connect(self.timer.setInterval)
         self.read_button = button("读取", self.read, True)
         self.write_button = button("写入", self.write)
         self.client_actions = QWidget()
@@ -360,6 +410,8 @@ class PlcPage(Page):
 
     def _client_notice(self, text, tone="neutral"):
         self.client_status.setText(text)
+        if self.client_status.property("statusTone") == tone:
+            return
         self.client_status.setProperty("statusTone", tone)
         self.client_status.style().unpolish(self.client_status)
         self.client_status.style().polish(self.client_status)
@@ -402,7 +454,8 @@ class PlcPage(Page):
             return
         endpoint = f"{client.host}:{client.port}"
         self._client_operation = action
-        self._client_notice(f"正在{action} PLC · {endpoint}…", "info")
+        if not self.poll.isChecked() or not client.connected:
+            self._client_notice(f"正在{action} PLC · {endpoint}…", "info")
         def work():
             try:
                 return operation(client), None
@@ -475,7 +528,9 @@ class PlcPage(Page):
             self.hub.set_notice(str(exc))
 
     def show(self, values):
-        self.output.setPlainText("\n".join(f"[{index}]  {value}" for index, value in enumerate(values)))
+        text = "\n".join(f"[{index}]  {value}" for index, value in enumerate(values))
+        if self.output.toPlainText() != text:
+            self.output.setPlainText(text)
         self.hub.set_notice(f"PLC 读取完成：{len(values)} 个值")
 
     def _toggle_poll(self, enabled):

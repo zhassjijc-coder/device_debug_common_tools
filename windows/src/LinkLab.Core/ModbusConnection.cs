@@ -24,11 +24,11 @@ public sealed class ModbusTcpConnection(string host, int port) : IModbusConnecti
         try
         {
             var frame = request.Tcp(++_transaction);
-            if (_client is null) { _client = new TcpClient { NoDelay = true }; await _client.ConnectAsync(host, port, token); }
+            if (_client is null) { _client = new TcpClient { NoDelay = true }; await _client.ConnectAsync(host, port, token).ConfigureAwait(false); }
             var stream = _client.GetStream();
-            await stream.WriteAsync(frame, token);
+            await stream.WriteAsync(frame, token).ConfigureAwait(false);
             Traffic?.Invoke(new(DateTimeOffset.Now, "Modbus TCP 主站", "TX", frame, $"{host}:{port}"));
-            var response = await ModbusIo.ReadTcpAsync(stream, token);
+            var response = await ModbusIo.ReadTcpAsync(stream, token).ConfigureAwait(false);
             Traffic?.Invoke(new(DateTimeOffset.Now, "Modbus TCP 主站", "RX", response, $"{host}:{port}"));
             if (BinaryPrimitives.ReadUInt16BigEndian(response) != _transaction || response[6] != request.Unit) throw new IOException("响应事务 ID 或站号不匹配。");
             return ModbusProtocol.ParseResponse(request, response.AsSpan(7));
@@ -54,8 +54,8 @@ public sealed class ModbusRtuConnection(SerialSettings settings) : IModbusConnec
         try
         {
             var frame = request.Rtu();
-            _port ??= settings.Open();
-            await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(settings.SilentMs)), ct);
+            _port ??= await Task.Run(settings.Open, ct).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(settings.SilentMs)), ct).ConfigureAwait(false);
             return await Task.Run(() =>
             {
                 _port.DiscardInBuffer(); _port.Write(frame, 0, frame.Length);
@@ -90,10 +90,12 @@ public static class ModbusIo
 {
     public static async Task<byte[]> ReadTcpAsync(Stream stream, CancellationToken ct)
     {
-        byte[] head = new byte[6]; await stream.ReadExactlyAsync(head, ct);
+        byte[] head = new byte[6]; await stream.ReadExactlyAsync(head, ct).ConfigureAwait(false);
         int len = BinaryPrimitives.ReadUInt16BigEndian(head.AsSpan(4));
         if (head[2] != 0 || head[3] != 0 || len is < 2 or > 254) throw new IOException("非法 MBAP 协议标识或长度。");
-        byte[] body = new byte[len]; await stream.ReadExactlyAsync(body, ct);
-        return [.. head, .. body];
+        var frame = new byte[6 + len];
+        head.CopyTo(frame, 0);
+        await stream.ReadExactlyAsync(frame.AsMemory(6), ct).ConfigureAwait(false);
+        return frame;
     }
 }

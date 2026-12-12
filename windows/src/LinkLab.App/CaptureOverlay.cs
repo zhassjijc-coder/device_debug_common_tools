@@ -428,9 +428,12 @@ public sealed class CaptureOverlay : Window
     internal void ColorForVerification(Color color) => SetColor(color);
     internal void UndoForVerification() => Undo();
     internal void ZoomForVerification(double zoom) => ZoomAt(zoom, Center());
-    public BitmapSource SelectedImage(bool includeAnnotations = true)
+    public BitmapSource SelectedImage(bool includeAnnotations = true) => RenderSelection(includeAnnotations, out _);
+    private BitmapSource RenderSelection(bool includeAnnotations, out BitmapSource raw)
     {
-        CommitText(); var rect = DesktopCapture.PixelRect(_selection, SceneSize.Width, SceneSize.Height, _frame.Image); var raw = DesktopCapture.Crop(_frame.Image, rect);
+        CommitText();
+        var rect = DesktopCapture.PixelRect(_selection, SceneSize.Width, SceneSize.Height, _frame.Image);
+        raw = DesktopCapture.Crop(_frame.Image, rect);
         var scale = new Vector(_frame.Image.PixelWidth / SceneSize.Width, _frame.Image.PixelHeight / SceneSize.Height);
         var offset = new Vector(_selection.Left * scale.X - rect.X, _selection.Top * scale.Y - rect.Y);
         return includeAnnotations ? CaptureEditing.Composite(raw, scale, offset, _marks) : raw;
@@ -438,6 +441,8 @@ public sealed class CaptureOverlay : Window
     public void Finish(CaptureAction action)
     {
         if (_selection.IsEmpty || _selection.Width < 2 || _selection.Height < 2) return;
-        CommitText(); OriginalImage = SelectedImage(false); var image = SelectedImage(); Close(); Completed?.Invoke(image, action);
+        var image = RenderSelection(true, out var raw);
+        OriginalImage = raw;
+        Close(); Completed?.Invoke(image, action);
     }
 }

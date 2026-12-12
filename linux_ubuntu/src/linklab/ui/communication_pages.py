@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QCheckBox
+from collections import deque
+import threading
+from PySide6.QtCore import QTimer, Signal, Qt
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QCheckBox, QLabel
 from serial.tools import list_ports
 from .common import Page, combo, line, spin, button, row, form, text_area
 from ..protocols import codec
@@ -23,6 +25,9 @@ class SendPanel(QWidget):
         self.period = spin(1000, 50, 3600000)
         self.periodic = QCheckBox("定时发送")
         self.timer = QTimer(self)
+        self._cached = None
+        for signal in (self.mode.currentIndexChanged, self.checksum.currentIndexChanged, self.payload.textChanged):
+            signal.connect(self._invalidate)
         self.timer.timeout.connect(self.send)
         self.periodic.toggled.connect(self._toggle)
         self.period.valueChanged.connect(lambda value: self.timer.setInterval(value))
@@ -36,9 +41,16 @@ class SendPanel(QWidget):
         else:
             self.timer.stop()
 
+    def _invalidate(self):
+        self._cached = None
+
     def data(self):
-        raw = codec.encode(self.payload.toPlainText(), self.mode.currentText())
-        return raw + codec.checksum(raw, self.checksum.currentText())
+        if self._cached is None:
+            raw = codec.encode(self.payload.toPlainText(), self.mode.currentText())
+            if not raw:
+                raise ValueError("请输入发送内容")
+            self._cached = raw + codec.checksum(raw, self.checksum.currentText())
+        return self._cached
 
     def send(self):
         if self.owner.busy or self.owner.closed:
@@ -62,14 +74,24 @@ class SendPanel(QWidget):
 
 
 class StreamPage(Page):
-    received = Signal(bytes, str)
+    connection_lost = Signal(object, str)
     state_changed = Signal(str)
 
     def __init__(self, hub, parent=None):
         super().__init__(hub, parent)
         self.session = None
         self.source = "连接"
-        self.received.connect(self.on_receive)
+        self._starting = None
+        self._rx_lock = threading.Lock()
+        self._previews = deque(maxlen=300)
+        self._skipped = 0
+        self.status = QLabel("尚未连接")
+        self.status.setObjectName("statusBanner")
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.connection_lost.connect(self._lost, Qt.ConnectionType.QueuedConnection)
+        self.hub.counters_changed.connect(self._flush_output)
         self.state_changed.connect(hub.set_notice)
 
     def add_io(self):
@@ -79,41 +101,117 @@ class StreamPage(Page):
         self.receive_mode = combo(["HEX", "UTF-8", "ASCII"])
         self.auto_reply = combo(["不自动回复", "原样回显", "固定回复"])
         self.reply = line("OK")
+        self.auto_reply.currentIndexChanged.connect(self._configure_reply)
+        self.reply.textChanged.connect(self._configure_reply)
+        self._configure_reply()
         card.addLayout(row("接收显示", self.receive_mode, "回复", self.auto_reply, self.reply))
         self.output = text_area(readonly=True, height=220)
         self.output.document().setMaximumBlockCount(1500)
         card.addWidget(self.output)
-        card.addLayout(row(button("清空显示", self.output.clear)))
+        card.addLayout(row(button("清空显示", self._clear_output), "长报文仅预览前 1,024 字节，完整报文见监视与工具"))
         self.layout.addStretch()
 
-    def on_receive(self, data, peer):
-        if self.closed:
+    def _configure_reply(self):
+        self._reply = self.auto_reply.currentIndex(), self.reply.text().encode("utf-8")
+
+    def _clear_output(self):
+        with self._rx_lock:
+            self._previews.clear()
+            self._skipped = 0
+        self.output.clear()
+
+    def _flush_output(self, *_):
+        with self._rx_lock:
+            if not self._previews or self.closed:
+                return
+            batch, skipped = self._previews, self._skipped
+            self._previews = deque(maxlen=batch.maxlen)
+            self._skipped = 0
+        mode = self.receive_mode.currentText()
+        lines = [f"[高流量：本次跳过 {skipped} 条预览]"] if skipped else []
+        for peer, preview, size in batch:
+            suffix = f" … ({size} B)" if size > len(preview) else ""
+            lines.append(f"{peer}  {codec.decode(preview, mode)}{suffix}")
+        self.output.appendPlainText("\n".join(lines))
+
+    def on_receive(self, session, data, peer):
+        if self.closed or (session is not self.session and session is not self._starting):
             return
+        with self._rx_lock:
+            if len(self._previews) == self._previews.maxlen:
+                self._skipped += 1
+            self._previews.append((peer, data[:1024], len(data)))
         self.hub.log(self.source, "RX", data, peer)
-        shown = codec.decode(data, self.receive_mode.currentText())
-        self.output.appendPlainText(f"{peer}  {shown}")
-        if self.session and self.auto_reply.currentIndex() > 0:
-            reply = data if self.auto_reply.currentIndex() == 1 else self.reply.text().encode("utf-8")
-            session = self.session
-            if not self.busy:
-                self.submit(lambda: session.send(reply, peer=peer), lambda _: self.hub.log(self.source, "TX", reply, peer))
+        mode, fixed = self._reply
+        if mode:
+            reply = data if mode == 1 else fixed
+            try:
+                session.send(reply, peer=peer)
+                self.hub.log(self.source, "TX", reply, peer)
+            except (OSError, ValueError, RuntimeError) as exc:
+                self.hub.log(self.source, "ERR", note=f"{peer} 自动回复失败：{exc}")
+
+    def _connection_state(self, message, tone="neutral"):
+        self.status.setText(message)
+        if self.status.property("statusTone") != tone:
+            self.status.setProperty("statusTone", tone)
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
+        for field in self.connection_fields:
+            field.setEnabled(self.session is None and self._starting is None)
+
+    def _start(self, session):
+        self._starting = session
+        self._connection_state("正在建立连接…", "info")
+        session.on_data = lambda data, peer: self.on_receive(session, data, peer)
+        session.on_closed = self.connection_lost.emit
+        self.open_button.setEnabled(False)
+        self.submit(session.start, self.opened)
+
+    def operation_failed(self, message):
+        super().operation_failed(message)
+        if self._starting is not None:
+            self._starting = None
+            self.open_button.setEnabled(True)
+            self._connection_state(f"连接失败：{message}", "error")
+        self.hub.log(self.source, "ERR", note=message)
+
+    def _lost(self, session, reason):
+        if self.closed or (session is not self.session and session is not self._starting):
+            return
+        self.disconnect_session()
+        self._connection_state(reason, "error")
+        self.hub.log(self.source, "ERR", note=reason)
+        self.hub.set_notice(reason)
 
     def opened(self, session):
-        if self.closed:
+        if self.closed or self._starting is not session:
             session.stop()
             return
         self.session = session
+        self._starting = None
         self.hub.register(self.source, session.send)
-        self.hub.set_notice(f"{self.source} 已启动")
+        if isinstance(session, NetworkTransport):
+            message = f"{session.mode} · 本地 {session.bound_host}:{session.bound_port}"
+            if session.mode != "TCP Server":
+                message += f" · 远端 {session.host}:{session.port}"
+        else:
+            message = f"串口已打开 · {session.port} · {session.baudrate} 波特"
+        self._connection_state(message, "success")
+        self.hub.set_notice(message)
         self.open_button.setEnabled(False)
         self.close_button.setEnabled(True)
 
     def disconnect_session(self):
         self.sender.stop()
-        session, self.session = self.session, None
+        session = self.session or self._starting
+        self.session = self._starting = None
         self.hub.unregister(self.source)
         if session:
             session.stop()
+            session.on_data = session.on_closed = None
+        self._flush_output()
+        self._connection_state("已断开连接")
         self.open_button.setEnabled(True)
         self.close_button.setEnabled(False)
 
@@ -136,18 +234,27 @@ class SerialPage(StreamPage):
         self.close_button = button("关闭", self.disconnect_session)
         self.close_button.setEnabled(False)
         card.addLayout(form(端口=self.port, 波特率=self.baud, 数据位=self.bits, 校验位=self.parity, 停止位=self.stopbits))
-        card.addLayout(row(button("刷新端口", self.refresh_ports), self.open_button, self.close_button))
+        refresh = button("刷新端口", self.refresh_ports)
+        self.connection_fields = (self.port, self.baud, self.bits, self.parity, self.stopbits, refresh)
+        card.addLayout(row(refresh, self.open_button, self.close_button))
+        card.addWidget(self.status)
         self.add_io()
         self.refresh_ports()
 
     def refresh_ports(self):
+        try:
+            ports = list_ports.comports()
+        except OSError as exc:
+            self._connection_state(f"读取串口列表失败，可手动输入端口：{exc}", "error")
+            return
         current = self.port.currentText()
         self.port.clear()
-        for item in list_ports.comports():
+        for item in ports:
             self.port.addItem(item.device)
             self.port.setItemData(self.port.count()-1, item.description, 3)
         if current:
             self.port.setCurrentText(current)
+        self._connection_state(f"检测到 {len(ports)} 个串口，可手动输入端口")
 
     def connect_serial(self):
         if self.session or self.busy:
@@ -157,7 +264,7 @@ class SerialPage(StreamPage):
                           bytesize=int(self.bits.currentText()), parity=self.parity.currentText(), stopbits=float(self.stopbits.currentText()))
             if not config["port"]:
                 raise ValueError("请选择串口")
-            self.submit(lambda: SerialTransport(**config, on_data=lambda data, peer="": self.received.emit(bytes(data), str(peer))).start(), self.opened)
+            self._start(SerialTransport(**config))
         except Exception as exc:
             self.hub.set_notice(str(exc))
 
@@ -171,12 +278,14 @@ class NetworkPage(StreamPage):
         self.host = line("127.0.0.1")
         self.port = spin(9000, 1)
         self.local_host = line("0.0.0.0")
-        self.local_port = spin(9000, 0)
+        self.local_port = spin(0, 0)
         self.open_button = button("启动连接", self.connect_network, True)
         self.close_button = button("停止", self.disconnect_session)
         self.close_button.setEnabled(False)
-        card.addLayout(form(模式=self.mode, 远端地址=self.host, 远端端口=self.port, 本地地址=self.local_host, 监听端口=self.local_port))
+        card.addLayout(form(模式=self.mode, 远端地址=self.host, 远端端口=self.port, 本地地址=self.local_host, 本地端口_0自动=self.local_port))
+        self.connection_fields = (self.mode, self.host, self.port, self.local_host, self.local_port)
         card.addLayout(row(self.open_button, self.close_button))
+        card.addWidget(self.status)
         self.add_io()
 
     def connect_network(self):
@@ -184,6 +293,5 @@ class NetworkPage(StreamPage):
             return
         config = dict(mode=self.mode.currentText(), host=self.host.text().strip(), port=self.port.value(),
                       local_host=self.local_host.text().strip(), local_port=self.local_port.value(),
-                      on_data=lambda data, peer="": self.received.emit(bytes(data), str(peer)),
                       on_state=self.state_changed.emit)
-        self.submit(lambda: NetworkTransport(**config).start(), self.opened)
+        self._start(NetworkTransport(**config))

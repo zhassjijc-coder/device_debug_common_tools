@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
@@ -20,7 +19,7 @@ public sealed class MqttVm : PageVm
     private CancellationTokenSource? _stop;
     private Task? _monitor;
     private Task? _disconnectTask;
-    private readonly ConcurrentQueue<MqttRecord> _pending = new();
+    private readonly Queue<MqttRecord> _pending = new();
     private readonly DispatcherTimer _timer;
     private bool _closing;
     private long _dropped;
@@ -66,7 +65,7 @@ public sealed class MqttVm : PageVm
     public string CountText => $"{Messages.Count} 条消息 · 最近 500 条 · 丢弃显示 {_dropped} 条";
     public ObservableCollection<MqttSubscription> Subscriptions { get; } = [];
     public MqttSubscription? SelectedSubscription { get; set; }
-    public ObservableCollection<MqttRecord> Messages { get; } = [];
+    public Timeline<MqttRecord> Messages { get; } = [];
     public ICollectionView MessageView { get; }
     public string Filter { get => _filter; set { Set(ref _filter, value); MessageView.Refresh(); } }
     public string Direction { get => _direction; set { Set(ref _direction, value); MessageView.Refresh(); } }
@@ -89,7 +88,7 @@ public sealed class MqttVm : PageVm
     public AsyncCommand PublishCommand { get; }
     public Command ClearCommand { get; }
     public Command FormatCommand { get; }
-    public Command ExportCommand { get; }
+    public AsyncCommand ExportCommand { get; }
     public Command SaveProfileCommand { get; }
     public Command LoadProfileCommand { get; }
     public Command CaCommand { get; }
@@ -100,12 +99,12 @@ public sealed class MqttVm : PageVm
         MessageView.Filter = o => o is MqttRecord m && (Direction == "全部" || m.Direction == Direction) && (string.IsNullOrEmpty(Filter) || m.Topic.Contains(Filter, StringComparison.OrdinalIgnoreCase) || m.Text.Contains(Filter, StringComparison.OrdinalIgnoreCase));
         ConnectCommand = Async(() => Active ? Disconnect() : Connect()); DisconnectCommand = Async(Disconnect);
         SubscribeCommand = Async(Subscribe); UnsubscribeCommand = Async(Unsubscribe); PublishCommand = Async(Publish);
-        ClearCommand = Safe(() => { while (_pending.TryDequeue(out _)) { } Messages.Clear(); Selected = null; Raise(nameof(CountText)); });
+        ClearCommand = Safe(() => { lock (_pending) { _pending.Clear(); _dropped = 0; } Messages.Clear(); Selected = null; Raise(nameof(CountText)); });
         FormatCommand = Safe(() => { using var doc = JsonDocument.Parse(Payload); Payload = JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }); });
-        ExportCommand = Safe(Export); SaveProfileCommand = Safe(SaveProfile); LoadProfileCommand = Safe(LoadProfile);
+        ExportCommand = Async(Export); SaveProfileCommand = Safe(SaveProfile); LoadProfileCommand = Safe(LoadProfile);
         CaCommand = Safe(() => { var d = new OpenFileDialog { Filter = "CA 证书 PEM|*.pem;*.crt;*.cer|所有文件|*.*" }; if (d.ShowDialog() == true) { CaFile = d.FileName; Raise(nameof(CaFile)); } });
         CertificateCommand = Safe(() => { var d = new OpenFileDialog { Filter = "客户端证书 PFX / P12|*.pfx;*.p12" }; if (d.ShowDialog() == true) { ClientCertificate = d.FileName; Raise(nameof(ClientCertificate)); } });
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) }; _timer.Tick += (_, _) => Flush(); _timer.Start();
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) }; _timer.Tick += (_, _) => Flush();
     }
     private Command Safe(Action action) => new(() => { try { action(); } catch (Exception e) { Hub.Error(e); } });
     public MqttSettings Settings() => new(Host, Int(Port, 1, 65535, "端口"), ClientId, Transport, Version == 1, Username, Password,
@@ -114,7 +113,7 @@ public sealed class MqttVm : PageVm
     {
         var settings = Settings(); if (Active) throw new InvalidOperationException("当前配置已连接或正在重连。");
         var session = new MqttSession(); var stop = new CancellationTokenSource(); _session = session; _stop = stop; Status = "正在连接 Broker…"; Changed();
-        session.Message += m => { if (_pending.Count >= 1000) { Interlocked.Increment(ref _dropped); return; } _pending.Enqueue(m); };
+        session.Message += Enqueue;
         session.Status += s => Application.Current.Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_session, session) && !_closing) { Status = s; Changed(); } });
         try
         {
@@ -159,14 +158,27 @@ public sealed class MqttVm : PageVm
         else { if (PayloadFormat == "JSON") { using var doc = JsonDocument.Parse(Payload); } payload = Encoding.UTF8.GetBytes(Payload); }
         await (_session ?? throw new InvalidOperationException("请先连接 Broker。")).PublishAsync(PublishTopic, payload, PublishQos, Retain);
     }
+    internal void Enqueue(MqttRecord message)
+    {
+        Hub.Record(new(message.Time, "MQTT 负载", message.Direction, message.Payload, message.Topic, message.Flags), message.OriginalLength);
+        lock (_pending)
+        {
+            if (_pending.Count >= 500) { _pending.Dequeue(); _dropped++; }
+            _pending.Enqueue(message);
+            if (_pending.Count != 1) return;
+        }
+        _timer.Dispatcher.BeginInvoke(() => { if (!_closing) _timer.Start(); }, DispatcherPriority.Background);
+    }
     public void Flush()
     {
-        int n = 0;
-        while (n++ < 100 && _pending.TryDequeue(out var m))
+        _timer.Stop();
+        List<MqttRecord> batch;
+        lock (_pending)
         {
-            Messages.Add(m); while (Messages.Count > 500) Messages.RemoveAt(0);
-            Hub.Record(new(m.Time, "MQTT 负载", m.Direction, m.Payload, m.Topic, m.Flags));
+            if (_pending.Count == 0) return;
+            batch = [.. _pending]; _pending.Clear();
         }
+        Messages.AppendBatch(batch, Math.Max(0, Messages.Count + batch.Count - 500));
         Raise(nameof(CountText));
     }
     public Task Disconnect()
@@ -185,10 +197,19 @@ public sealed class MqttVm : PageVm
     }
     public async Task Close() { _closing = true; _timer.Stop(); await Disconnect(); }
     private void Changed() { Raise(nameof(Active)); Raise(nameof(Connected)); Raise(nameof(CanConfigure)); Raise(nameof(ConnectText)); }
-    private void Export()
+    private async Task Export()
     {
         var dialog = new SaveFileDialog { Filter = "MQTT 消息 JSON|*.json", FileName = "设备联调工具-MQTT消息.json" };
-        if (dialog.ShowDialog() == true) File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(MessageView.Cast<MqttRecord>().Select(m => new { m.Time, m.Direction, m.Topic, m.Qos, m.Retain, m.OriginalLength, m.Truncated, PayloadBase64 = Convert.ToBase64String(m.Payload), m.Text }), new JsonSerializerOptions { WriteIndented = true }));
+        if (dialog.ShowDialog() != true) return;
+        Flush();
+        var snapshot = MessageView.Cast<MqttRecord>().ToArray();
+        Hub.Notice = "正在导出 MQTT 消息…";
+        await RecordExport.Write(dialog.FileName, stream => JsonSerializer.Serialize(stream, snapshot.Select(message => new
+        {
+            message.Time, message.Direction, message.Topic, message.Qos, message.Retain, message.OriginalLength,
+            message.Truncated, PayloadBase64 = Convert.ToBase64String(message.Payload), message.Text
+        }), new JsonSerializerOptions { WriteIndented = true }));
+        Hub.Notice = $"已导出 {snapshot.Length} 条 MQTT 消息";
     }
     private void SaveProfile()
     {

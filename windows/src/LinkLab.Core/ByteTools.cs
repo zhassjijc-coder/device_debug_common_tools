@@ -15,7 +15,7 @@ public static class ByteTools
         for (int i = 0; i < text.Length; i++)
         {
             char c = text[i];
-            if (char.IsWhiteSpace(c) || c is ',' or '-' or ':' or '_') continue;
+            if (char.IsWhiteSpace(c) || c is ',' or '-' or ':' or '_' or ';') continue;
             if (c == '0' && i + 1 < text.Length && text[i + 1] is 'x' or 'X') { i++; continue; }
             if (!Uri.IsHexDigit(c)) throw new FormatException($"HEX 中包含无效字符：{c}");
             clean.Append(c);
@@ -24,17 +24,42 @@ public static class ByteTools
         return Convert.FromHexString(clean.ToString());
     }
 
-    public static string Hex(ReadOnlySpan<byte> bytes) => Convert.ToHexString(bytes).Chunk(2).Select(x => new string(x)).Aggregate(new StringBuilder(), (s, x) => s.Append(s.Length == 0 ? "" : " ").Append(x)).ToString();
-    public static string Printable(ReadOnlySpan<byte> bytes) => new(Encoding.UTF8.GetString(bytes).Select(c => char.IsControl(c) && c is not '\r' and not '\n' and not '\t' ? '·' : c).ToArray());
+    public static string Hex(ReadOnlySpan<byte> bytes) => bytes.IsEmpty ? "" : string.Create(checked(bytes.Length * 3 - 1), bytes, static (target, source) =>
+    {
+        const string digits = "0123456789ABCDEF";
+        int index = 0;
+        foreach (byte value in source)
+        {
+            if (index != 0) target[index++] = ' ';
+            target[index++] = digits[value >> 4];
+            target[index++] = digits[value & 15];
+        }
+    });
+
+    public static string Printable(ReadOnlySpan<byte> bytes) => string.Create(Encoding.UTF8.GetCharCount(bytes), bytes, static (target, source) =>
+    {
+        Encoding.UTF8.GetChars(source, target);
+        foreach (ref char character in target)
+            if (char.IsControl(character) && character is not '\r' and not '\n' and not '\t') character = '·';
+    });
+
+    private static readonly ushort[] Crc16Table = BuildCrc16Table();
+    private static ushort[] BuildCrc16Table()
+    {
+        var table = new ushort[256];
+        for (int value = 0; value < table.Length; value++)
+        {
+            int remainder = value;
+            for (int bit = 0; bit < 8; bit++) remainder = (remainder >> 1) ^ ((remainder & 1) != 0 ? 0xA001 : 0);
+            table[value] = (ushort)remainder;
+        }
+        return table;
+    }
 
     public static ushort Crc16(ReadOnlySpan<byte> bytes)
     {
         ushort crc = 0xFFFF;
-        foreach (var b in bytes)
-        {
-            crc ^= b;
-            for (int n = 0; n < 8; n++) crc = (ushort)((crc & 1) != 0 ? (crc >> 1) ^ 0xA001 : crc >> 1);
-        }
+        foreach (byte value in bytes) crc = (ushort)((crc >> 8) ^ Crc16Table[(crc ^ value) & 255]);
         return crc;
     }
     public static uint Crc32(ReadOnlySpan<byte> bytes)
@@ -49,19 +74,27 @@ public static class ByteTools
     }
     public static byte[] AppendChecksum(byte[] data, ChecksumKind kind)
     {
-        int sum = 0; byte xor = 0;
-        foreach (var b in data) { sum += b; xor ^= b; }
-        byte[] check = kind switch
+        int length = kind switch
         {
-            ChecksumKind.None => [],
-            ChecksumKind.Crc16Modbus => [(byte)Crc16(data), (byte)(Crc16(data) >> 8)],
-            ChecksumKind.Sum8 => [unchecked((byte)sum)],
-            ChecksumKind.Xor8 => [xor],
-            ChecksumKind.Lrc => [unchecked((byte)-sum)],
-            ChecksumKind.Crc32 => BitConverter.GetBytes(Crc32(data)),
+            ChecksumKind.None => 0,
+            ChecksumKind.Crc16Modbus => 2,
+            ChecksumKind.Sum8 or ChecksumKind.Xor8 or ChecksumKind.Lrc => 1,
+            ChecksumKind.Crc32 => 4,
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
-        return [.. data, .. check];
+        var result = new byte[data.Length + length];
+        data.CopyTo(result, 0);
+        var check = result.AsSpan(data.Length);
+        if (kind == ChecksumKind.Crc16Modbus) BinaryPrimitives.WriteUInt16LittleEndian(check, Crc16(data));
+        else if (kind == ChecksumKind.Crc32) BinaryPrimitives.WriteUInt32LittleEndian(check, Crc32(data));
+        else if (kind == ChecksumKind.Xor8) { foreach (byte value in data) check[0] ^= value; }
+        else if (length == 1)
+        {
+            int sum = 0;
+            foreach (byte value in data) sum += value;
+            check[0] = unchecked((byte)(kind == ChecksumKind.Lrc ? -sum : sum));
+        }
+        return result;
     }
     public static bool ValidRtu(ReadOnlySpan<byte> data) => data.Length >= 4 && Crc16(data[..^2]) == BinaryPrimitives.ReadUInt16LittleEndian(data[^2..]);
 

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Collections.Specialized;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -35,10 +35,15 @@ public sealed class ParameterCommand(Action<object?> execute) : ICommand
 public sealed class AsyncCommand(Func<Task> execute, Action<Exception> error) : ICommand
 {
     private bool _running;
+    public Task Completion { get; private set; } = Task.CompletedTask;
     public bool CanExecute(object? parameter) => !_running;
-    public async void Execute(object? parameter)
+    public void Execute(object? parameter)
     {
         if (_running) return;
+        Completion = Run();
+    }
+    private async Task Run()
+    {
         _running = true; CanExecuteChanged?.Invoke(this, EventArgs.Empty);
         try { await execute(); } catch (Exception ex) { error(ex); }
         finally { _running = false; CanExecuteChanged?.Invoke(this, EventArgs.Empty); }
@@ -48,16 +53,49 @@ public sealed class AsyncCommand(Func<Task> execute, Action<Exception> error) : 
 
 public sealed class LogRow(WireEvent entry)
 {
+    private string? _hex, _text;
     public WireEvent Entry { get; } = entry;
     public string Time => Entry.Time.ToString("HH:mm:ss.fff");
     public string Source => Entry.Source;
     public string Direction => Entry.Direction;
     public string Peer => Entry.Peer;
     public int Length => Entry.Data.Length;
-    public string Hex => ByteTools.Hex(Entry.Data);
-    public string Text => ByteTools.Printable(Entry.Data);
+    public string Hex => Length <= 400 ? _hex ??= ByteTools.Hex(Entry.Data) : ByteTools.Hex(Entry.Data);
+    public string Text => Length <= 400 ? _text ??= ByteTools.Printable(Entry.Data) : ByteTools.Printable(Entry.Data);
+    public string HexPreview => Length <= 400 ? Hex : ByteTools.Hex(Entry.Data.AsSpan(0, 400)) + " …";
+    public string TextPreview => Length <= 400 ? Text : ByteTools.Printable(Entry.Data.AsSpan(0, 400)) + " …";
     public string Note => Entry.Note;
+    private string? _lastFilter;
+    private bool _matches;
+    public bool Matches(string filter)
+    {
+        if (string.IsNullOrWhiteSpace(filter)) return true;
+        if (filter == _lastFilter) return _matches;
+        _lastFilter = filter;
+        bool Contains(string field) => field.Contains(filter, StringComparison.OrdinalIgnoreCase);
+        return _matches = Contains(Source) || Contains(Peer) || Contains(Note) || Contains(Text) || Contains(Hex);
+    }
     public string Color => Direction switch { "TX" => "SerialAccent", "RX" => "NetworkAccent", "ERR" => "ErrorAccent", _ => "Muted" };
+}
+
+public sealed class Timeline<T> : ObservableCollection<T>
+{
+    internal void AppendBatch(List<T> batch, int remove)
+    {
+        if (batch.Count + remove < 64)
+        {
+            for (int index = 0; index < remove; index++) RemoveAt(0);
+            foreach (var item in batch) Add(item);
+            return;
+        }
+        CheckReentrancy();
+        var items = (List<T>)Items;
+        items.RemoveRange(0, remove);
+        items.AddRange(batch);
+        OnPropertyChanged(new(nameof(Count)));
+        OnPropertyChanged(new("Item[]"));
+        OnCollectionChanged(new(NotifyCollectionChangedAction.Reset));
+    }
 }
 
 public sealed class SessionChoice(RawTransport transport)
@@ -69,53 +107,92 @@ public sealed class SessionChoice(RawTransport transport)
 
 public sealed class Hub : Observable
 {
-    private readonly ConcurrentQueue<WireEvent> _pending = new();
+    private const int MaxBytes = 16 * 1024 * 1024;
+    private readonly Queue<WireEvent> _pending = new();
     private readonly DispatcherTimer _timer;
+    private int _pendingBytes, _logBytes;
+    private bool _scheduled, _closed;
     private long _tx, _rx, _dropped;
-    public ObservableCollection<LogRow> Logs { get; } = [];
+    public Timeline<LogRow> Logs { get; } = [];
     public ObservableCollection<SessionChoice> Sessions { get; } = [];
     public string TxText => $"{Interlocked.Read(ref _tx):N0} B";
     public string RxText => $"{Interlocked.Read(ref _rx):N0} B";
-    public string DroppedText => $"丢弃显示记录 {Interlocked.Read(ref _dropped):N0}";
+    public string DroppedText => $"已淘汰 {Interlocked.Read(ref _dropped):N0} 条";
     public string ConnectionText => $"{Sessions.Count(s => s.Transport.IsOpen)} 个原始连接";
     private string _notice = "准备就绪 · 所有通信在本机执行";
     public string Notice { get => _notice; set => Set(ref _notice, value); }
     public Hub()
     {
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-        _timer.Tick += (_, _) => Flush(); _timer.Start();
+        _timer.Tick += (_, _) => Flush();
     }
-    public void Record(WireEvent e)
+    public void Record(WireEvent entry) => Record(entry, entry.Data.Length);
+    internal void Record(WireEvent entry, long bytes)
     {
-        if (e.Direction == "TX") Interlocked.Add(ref _tx, e.Data.Length);
-        if (e.Direction == "RX") Interlocked.Add(ref _rx, e.Data.Length);
-        if (_pending.Count >= 4000) { Interlocked.Increment(ref _dropped); return; }
-        _pending.Enqueue(e);
+        lock (_pending)
+        {
+            if (_closed) return;
+            if (entry.Direction == "TX") _tx += bytes;
+            if (entry.Direction == "RX") _rx += bytes;
+            _pending.Enqueue(entry);
+            _pendingBytes += entry.Data.Length;
+            while (_pending.Count > 2000 || _pendingBytes > MaxBytes)
+            {
+                _pendingBytes -= _pending.Dequeue().Data.Length;
+                Interlocked.Increment(ref _dropped);
+            }
+            if (_scheduled) return;
+            _scheduled = true;
+        }
+        _timer.Dispatcher.BeginInvoke(() =>
+        {
+            lock (_pending) { if (_scheduled && !_closed) _timer.Start(); }
+        }, DispatcherPriority.Background);
     }
     public void Flush()
     {
-        int added = 0;
-        while (added < 250 && _pending.TryDequeue(out var item))
+        WireEvent[] batch;
+        lock (_pending)
         {
-            Logs.Add(new(item)); added++;
-            while (Logs.Count > 2000) Logs.RemoveAt(0);
+            _timer.Stop(); _scheduled = false;
+            batch = _pending.ToArray(); _pending.Clear();
+            _logBytes += _pendingBytes; _pendingBytes = 0;
         }
-        if (added > 0) { Raise(nameof(TxText)); Raise(nameof(RxText)); Raise(nameof(DroppedText)); }
+        int remove = 0;
+        while (Logs.Count - remove + batch.Length > 2000 || _logBytes > MaxBytes)
+            _logBytes -= Logs[remove++].Length;
+        Interlocked.Add(ref _dropped, remove);
+        Logs.AppendBatch(batch.Select(entry => new LogRow(entry)).ToList(), remove);
+        RaiseCounters();
     }
+    private void RaiseCounters() { Raise(nameof(TxText)); Raise(nameof(RxText)); Raise(nameof(DroppedText)); }
     public void Error(Exception ex) { Notice = ex is OperationCanceledException ? "操作已停止" : ex.Message; Record(new(DateTimeOffset.Now, "系统", "ERR", [], Note: Notice)); }
     public void Attach(RawTransport transport)
     {
-        transport.Traffic += Record;
-        transport.Changed += () => Application.Current.Dispatcher.BeginInvoke(() => Raise(nameof(ConnectionText)));
+        if (!transport.IsOpen) return;
         Sessions.Add(new(transport)); Raise(nameof(ConnectionText));
     }
     public void Detach(RawTransport transport)
     {
+        transport.Traffic -= Record;
         var found = Sessions.FirstOrDefault(x => x.Transport == transport);
         if (found is not null) Sessions.Remove(found);
         Raise(nameof(ConnectionText));
     }
-    public void Clear() { while (_pending.TryDequeue(out _)) { } Logs.Clear(); }
+    public void Clear()
+    {
+        lock (_pending)
+        {
+            _pending.Clear(); _pendingBytes = _logBytes = 0;
+            _tx = _rx = _dropped = 0;
+        }
+        Logs.Clear(); RaiseCounters();
+    }
+    public void Close()
+    {
+        lock (_pending) _closed = true;
+        Flush();
+    }
 }
 
 public sealed class Preferences

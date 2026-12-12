@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -47,7 +46,7 @@ public sealed class NetworkConfigVm : PageVm
     public string Preview { get => _preview; private set { Set(ref _preview, value); Raise(nameof(HasPreview)); } }
     public bool HasPreview => Preview.Length != 0;
     public string CountText => $"{Devices.Count} 台设备 · 按 DevID / MAC 区分";
-    public ObservableCollection<NetworkDeviceSnapshot> Devices { get; } = [];
+    public Timeline<NetworkDeviceSnapshot> Devices { get; } = [];
     public NetworkDeviceSnapshot? Selected
     {
         get => _selected;
@@ -107,9 +106,14 @@ public sealed class NetworkConfigVm : PageVm
         string target = broadcast ? "255.255.255.255" : NetworkConfiguration.Ipv4(Target, "查询 IP").ToString();
         Status = broadcast ? $"正在向 {target}:1092 搜索卓岚兼容设备…" : $"正在读取 {target}:1092…";
         var devices = await _backend.Discover(BindAddress, target, broadcast, timeout, _stop.Token);
-        if (broadcast) { Devices.Clear(); Selected = null; }
-        foreach (var device in devices) Upsert(device);
-        if (devices.Count > 0) Selected = Devices.First(device => device.Identity == devices[0].Identity);
+        if (broadcast || devices.Count > 0)
+        {
+            var merged = broadcast ? new Dictionary<string, NetworkDeviceSnapshot>() : Devices.ToDictionary(device => device.Identity);
+            foreach (var device in devices) merged[device.Identity] = device;
+            Selected = null;
+            Devices.AppendBatch(merged.Values.ToList(), Devices.Count);
+            if (devices.Count > 0) Selected = merged[devices[0].Identity];
+        }
         Status = devices.Count == 0 ? "未收到兼容设备应答。请检查所选网卡、设备供电、网络连接与 UDP 1092 通信。" : $"已收到 {devices.Count} 台设备的完整参数应答。";
         if (devices.Any(device => !device.Writable)) Status += " 非 167 字节参数格式的设备仅支持读取。";
         Append(Status); Changed();

@@ -23,12 +23,20 @@ internal static class ExtendedSmoke
         {
             await vm.Plc.Close(); vm.Plc.ProtocolIndex = i; vm.Plc.ServerPort = FreePort(); await vm.Plc.Loopback();
             Check(vm.Plc.ClientRows.Count == 8 && vm.Plc.ClientRows[0].Value == "100", "PLC demo read");
+            var unchanged = vm.Plc.ClientRows[0];
+            await vm.Plc.Execute(false);
+            Check(ReferenceEquals(unchanged, vm.Plc.ClientRows[0]), "PLC unchanged row");
             vm.Plc.Values = "11 22 33 44 55 66 77 88"; await vm.Plc.Execute(true); await vm.Plc.Execute(false);
             Check(vm.Plc.ClientRows[7].Value == "88", "PLC write/read"); vm.Plc.Refresh(); vm.Plc.MemoryRows[0].Value = "999"; vm.Plc.Apply(); await vm.Plc.Execute(false);
             Check(vm.Plc.ClientRows[0].Value == "999", "PLC memory edit");
-            vm.Plc.Interval = "100"; vm.Plc.PollCommand.Execute(null); await Task.Delay(250); vm.Plc.PollCommand.Execute(null);
+            vm.Plc.Count = "1";
+            bool rejected = false;
+            try { vm.Plc.Apply(); } catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "PLC stale memory range must be rejected");
+            vm.Plc.Count = "8";
+            vm.Plc.Interval = "100"; vm.Plc.PollCommand.Execute(null); await Task.Delay(250); vm.Plc.Mode = 1;
             for (int n = 0; n < 60 && !vm.Plc.CanConfigure; n++) await Task.Delay(25);
-            Check(vm.Plc.CanConfigure, "PLC poll stop"); vm.Plc.Interval = "1000";
+            Check(vm.Plc.CanConfigure, "PLC poll stop on role change"); vm.Plc.Mode = 0; vm.Plc.Interval = "1000";
             vm.Navigate("plc"); await App.Capture(window, Path.Combine(output, $"plc-{i}-client.png"));
             vm.Plc.Mode = 1; await App.Capture(window, Path.Combine(output, $"plc-{i}-server.png")); vm.Plc.Mode = 0;
         }

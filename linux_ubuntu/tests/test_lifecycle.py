@@ -20,10 +20,17 @@ configure_font(app)
 with tempfile.TemporaryDirectory() as directory:
     window=MainWindow(test_mode=True)
     window.state_path=Path(directory)/'ui-state.json'
+    window.state_path.write_text(json.dumps({'master.parity':'E', 'mqtt.host':'localhost',
+        'mqtt.password':'do-not-save-old-password', 'network.port':8123}), encoding='utf-8')
+    window.test_mode=False
+    window.restore_state()
+    assert window.pages['mqtt'].host.text()=='localhost'
     window.pages['mqtt'].password.setText('do-not-save-connection-password')
     window.pages['mqtt'].key_password.setText('do-not-save-key-password')
     # Only the root's normal-exit path is enabled; services stay in isolated test mode.
-    window.test_mode=False
+    window.save_state()
+    assert 'network' not in window.pages
+    assert window.pages['network'].port.value()==8123
     QTimer.singleShot(10,window.close)
     QTimer.singleShot(10,window.close)
     QTimer.singleShot(3000,lambda: app.exit(7))
@@ -32,8 +39,9 @@ with tempfile.TemporaryDirectory() as directory:
     text=window.state_path.read_text(encoding='utf-8')
     assert 'do-not-save' not in text
     value=json.loads(text)
-    assert value['mqtt.host']=='127.0.0.1'
-    assert value['master.parity']=='N'
+    assert value['mqtt.host']=='localhost'
+    assert value['master.parity']=='E'
+    assert 'master' not in window.pages
 print('BACKGROUND EXIT AND SECRET-FREE PREFERENCES PASS')
 '''
         environment = os.environ.copy()

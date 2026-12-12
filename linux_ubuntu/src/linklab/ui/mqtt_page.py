@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import replace
-import csv
 import json
 from pathlib import Path
-import queue
+import threading
 import time
 
 from PySide6.QtCore import QObject, QTimer, Signal, Qt
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFormLayout, QGridLayout,
 from .common import (Page, button, combo, configure_columns, line, row,
     set_cell, spin, table, text_area)
 from ..services.mqtt import MqttMessage, MqttService, MqttSettings, payload_bytes
+from ..services.export import write_records
 
 
 class _Signals(QObject):
@@ -49,7 +50,8 @@ class MqttPage(Page):
         self._signals = _Signals(self)
         self._signals.state.connect(self._state)
         self._signals.ack.connect(self._ack)
-        self._pending: queue.Queue[MqttMessage] = queue.Queue(maxsize=1000)
+        self._pending: deque[MqttMessage] = deque(maxlen=500)
+        self._pending_lock = threading.Lock()
         self.messages: list[MqttMessage] = []
         self.dropped = 0
         self.service = MqttService(on_state=self._signals.state.emit,
@@ -163,7 +165,8 @@ class MqttPage(Page):
         self.detail = text_area("选择消息查看完整展示负载。", readonly=True, height=170); timeline.addWidget(self.detail)
         self.filter.textChanged.connect(self.apply_filter); self.direction.currentTextChanged.connect(self.apply_filter)
         self.grid.itemSelectionChanged.connect(self.show_detail); self.display_format.currentTextChanged.connect(self.show_detail)
-        self.timer = QTimer(self); self.timer.setInterval(100); self.timer.timeout.connect(self._drain); self.timer.start()
+        self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self._drain)
+        self.hub.counters_changed.connect(self._drain)
         self._controls()
 
     def settings(self) -> MqttSettings:
@@ -248,72 +251,72 @@ class MqttPage(Page):
     def _enqueue(self, message: MqttMessage):
         if self.closed:
             return
-        try:
-            self._pending.put_nowait(message)
-        except queue.Full:
-            self.dropped += 1
-        self.hub.log("MQTT", message.direction, message.payload, f"{message.topic} · QoS {message.qos} · Retain {message.retain} · 原始 {message.original_length} B")
+        with self._pending_lock:
+            if len(self._pending) == self._pending.maxlen:
+                self.dropped += 1
+            self._pending.append(message)
+        self.hub.log("MQTT", message.direction, message.payload, f"{message.topic} · QoS {message.qos} · Retain {message.retain} · 原始 {message.original_length} B", byte_count=message.original_length)
 
-    def _drain(self):
-        if self.closed:
-            return
-        changed = False; self.grid.setUpdatesEnabled(False)
+    def _drain(self, *_):
+        with self._pending_lock:
+            if self.closed or not self._pending:
+                return
+            batch = [self._pending.popleft() for _ in range(min(100, len(self._pending)))]
+            if self._pending:
+                self.timer.start(30)
+        follow = self.grid.verticalScrollBar().value() >= self.grid.verticalScrollBar().maximum() - 30
+        self.grid.setUpdatesEnabled(False)
         try:
-            for _ in range(100):
-                try:
-                    message = self._pending.get_nowait()
-                except queue.Empty:
-                    break
-                changed = True; self.messages.append(message)
-                if len(self.messages) > 500:
-                    self.messages.pop(0); self.grid.removeRow(0)
-                index = self.grid.rowCount(); self.grid.insertRow(index)
+            remove = len(self.messages) + len(batch) - 500
+            if remove > 0:
+                del self.messages[:remove]
+                self.grid.model().removeRows(0, remove)
+            first = len(self.messages)
+            self.grid.setRowCount(first + len(batch))
+            for index, message in enumerate(batch, first):
+                self.messages.append(message)
                 values = (time.strftime("%H:%M:%S", time.localtime(message.timestamp)), message.direction, message.topic,
                     str(message.qos), "保留" if message.retain else "—", str(message.original_length), message.status)
                 for column, value in enumerate(values):
                     alignment = Qt.AlignmentFlag.AlignCenter if column in (0, 1, 3, 4) else Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter if column == 5 else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
                     tone = ("info" if message.direction == "TX" else "success") if column == 1 else self._message_tone(message.status) if column == 6 else None
                     set_cell(self.grid, index, column, value, align=alignment, tone=tone, tooltip=value)
-            if changed:
-                self.apply_filter()
-                if self.grid.verticalScrollBar().value() >= self.grid.verticalScrollBar().maximum() - 30:
-                    self.grid.scrollToBottom()
+            self.apply_filter(start=first)
+            if follow:
+                self.grid.scrollToBottom()
         finally:
             self.grid.setUpdatesEnabled(True)
         self.count.setText(f"{len(self.messages)} 条消息 · 最近 500 条 · 显示队列丢弃 {self.dropped} 条")
-        self._controls()
 
     def _ack(self, mid: int, status: str):
         if self.closed:
             return
         # Signals may arrive before the bounded display queue is drained.
+        with self._pending_lock:
+            for index in range(len(self._pending) - 1, -1, -1):
+                message = self._pending[index]
+                if message.direction == "TX" and message.mid == mid:
+                    self._pending[index] = replace(message, status=status)
+                    return
         for index in range(len(self.messages) - 1, -1, -1):
             message = self.messages[index]
             if message.direction == "TX" and message.mid == mid:
                 self.messages[index] = replace(message, status=status)
                 set_cell(self.grid, index, 6, status, tone=self._message_tone(status), tooltip=status)
                 return
-        pending = []
-        while True:
-            try:
-                message = self._pending.get_nowait()
-            except queue.Empty:
-                break
-            pending.append(replace(message, status=status) if message.direction == "TX" and message.mid == mid else message)
-        for message in pending:
-            try:
-                self._pending.put_nowait(message)
-            except queue.Full:
-                self.dropped += 1
 
-    def apply_filter(self, *_):
+    @staticmethod
+    def _matches(message, needle, direction):
+        return (direction == "全部" or message.direction == direction) and (
+            not needle or needle in message.topic.casefold()
+            or needle in message.payload.decode("utf-8", "replace").casefold())
+
+    def apply_filter(self, *_, start=0):
         needle, direction = self.filter.text().casefold(), self.direction.currentText()
-        for index, message in enumerate(self.messages):
-            hidden = (direction != "全部" and message.direction != direction) or (needle and needle not in message.topic.casefold() and needle not in message.payload.decode("utf-8", "replace").casefold())
-            self.grid.setRowHidden(index, bool(hidden))
-        no_matches = bool(self.messages) and all(self.grid.isRowHidden(index) for index in range(self.grid.rowCount()))
-        self.grid.set_empty_text("没有匹配的消息" if no_matches else "等待第一条消息",
-            "调整主题、负载或方向筛选后重试。" if no_matches else "连接 Broker 后订阅或发布消息，收发记录将显示在这里。")
+        for index in range(start, len(self.messages)):
+            hidden = not self._matches(self.messages[index], needle, direction)
+            if self.grid.isRowHidden(index) != hidden:
+                self.grid.setRowHidden(index, hidden)
         self.grid.update_empty_state()
 
     def show_detail(self, *_):
@@ -336,12 +339,12 @@ class MqttPage(Page):
         self.detail.setPlainText(text)
 
     def clear_messages(self):
+        self.timer.stop()
+        with self._pending_lock:
+            self._pending.clear()
+            self.dropped = 0
         self.messages.clear(); self.grid.setRowCount(0); self.detail.clear()
-        while not self._pending.empty():
-            try:
-                self._pending.get_nowait()
-            except queue.Empty:
-                break
+        self.count.setText("0 条消息")
         self.apply_filter()
 
     def _certificate(self, field: QLineEdit):
@@ -401,21 +404,23 @@ class MqttPage(Page):
         self._subscriptions(); self._set_status("模板已载入，尚未连接 Broker。", "info")
 
     def export_messages(self):
+        if self.busy:
+            self.hub.set_notice("正在导出，请等待本次导出完成")
+            return
+        path, selected = QFileDialog.getSaveFileName(self, "导出筛选消息", "mqtt-messages.json", "JSON (*.json);;CSV (*.csv)")
+        if not path:
+            return
+        criteria = self.filter.text().casefold(), self.direction.currentText()
+        with self._pending_lock:
+            messages = (self.messages + list(self._pending))[-500:]
         def export():
-            path, selected = QFileDialog.getSaveFileName(self, "导出筛选消息", "mqtt-messages.json", "JSON (*.json);;CSV (*.csv)")
-            if not path:
-                return
-            messages = [message for index, message in enumerate(self.messages) if not self.grid.isRowHidden(index)]
-            values = [dict(time=message.timestamp, direction=message.direction, topic=message.topic, qos=message.qos,
+            values = (dict(time=message.timestamp, direction=message.direction, topic=message.topic, qos=message.qos,
                 retain=message.retain, length=message.original_length, payload_hex=message.payload.hex(), status=message.status,
-                truncated=message.original_length > len(message.payload)) for message in messages]
-            if selected.startswith("CSV"):
-                with open(path, "w", encoding="utf-8-sig", newline="") as stream:
-                    writer = csv.DictWriter(stream, fieldnames=("time", "direction", "topic", "qos", "retain", "length", "payload_hex", "status", "truncated"))
-                    writer.writeheader(); writer.writerows(values)
-            else:
-                Path(path).write_text(json.dumps(values, ensure_ascii=False, indent=2), encoding="utf-8")
-        self._safe(export)
+                truncated=message.original_length > len(message.payload)) for message in messages if self._matches(message, *criteria))
+            fields = ("time", "direction", "topic", "qos", "retain", "length", "payload_hex", "status", "truncated")
+            return write_records(path, "csv" if selected.startswith("CSV") else "json", fields, values)
+        self.hub.set_notice("正在导出 MQTT 消息…")
+        self.submit(export, lambda count: self.hub.set_notice(f"已导出 {count} 条 MQTT 消息"))
 
     def close_resources(self):
         if self.closed:

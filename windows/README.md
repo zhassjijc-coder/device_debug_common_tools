@@ -4,7 +4,7 @@
 
 **设备联调工具**的 Windows 版，面向上位机、嵌入式和物联网开发。将串口、网络、Modbus、PLC、MQTT 和截图 OCR 集中在一个桌面工作台，减少调试时来回切换工具。
 
-基于 **.NET 10 + WPF + MVVM**，默认白色主题，支持深色切换。当前版本 **1.1**，应用界面为中文。
+基于 **.NET 10 + WPF + MVVM**，默认白色主题，支持深色切换。当前版本 **1.2**，应用界面为中文。
 
 这是仓库的 `windows/` 子项目。[返回仓库首页](../README.md) · [Ubuntu / Python Qt 版](../linux_ubuntu/README.md)。文档位于 `windows/docs/`，发布和验证输出位于 `windows/artifacts/`；Git 忽略规则统一放在仓库根目录 `.gitignore`。
 
@@ -59,7 +59,7 @@
 
 ## 快速开始
 
-预编译版在 [V1.1 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1)，选择 `LinkLab-1.1-windows-x64-wpf.zip`；Windows Qt 则选同名 `-qt.zip` 包。
+预编译版在 [V1.2 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2)，选择 `LinkLab-1.2-windows-x64-wpf.zip`；Windows Qt 则选同名 `-qt.zip` 包。
 
 **便携版：** 解压 `LinkLab-<版本>-win-x64.zip`，进入文件夹运行 `LinkLab.exe`。请保留完整目录，不要只复制 EXE。
 
@@ -94,6 +94,9 @@ dotnet run --project src/LinkLab.App -c Release --no-build
 
 ## 使用说明
 
+- “监视与工具”保留最近 2,000 条通信记录，原始数据上限为 16 MiB。达到任一上限时会移除最早的记录。选中可查看缓存内容，CSV 和 JSON 在后台导出当前筛选结果。导入的离线记录不计入收发字节数。
+- “报文工作台”可直接导入 Qt 版保存的 HEX 模板。模板包含完整报文，导入后默认关闭追加校验码。
+- MQTT 列表保留最近 500 条消息。单条接收负载最多保留前 64 KiB，字节统计按原始长度计算，MQTT 导出会标明是否截断。
 - PLC 客户端设置地址与端口后，点击“连接 PLC”检查通信；S7/FINS 验证协议握手，MC 3E 显示 TCP 连通状态。失败会在连接区域显示原因，可调整超时后重试。连接检查不读写 PLC 内存，首次直接读写仍可按需连接。
 - PLC 模拟器提供通信与内存读写，不执行梯形图。S7-1200/1500 需配置 PUT/GET 和非优化 DB；具体型号、固件及串口时序仍需实机验证。
 - MQTT 调试需要外部 Broker。配置模板不保存连接密码或客户端证书密码。

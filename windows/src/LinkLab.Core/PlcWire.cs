@@ -77,10 +77,12 @@ public static class PlcWire
     public static async Task<byte[]> ReadFrame(Stream stream, PlcProtocol protocol, CancellationToken ct)
     {
         int header = protocol switch { PlcProtocol.SiemensS7 => 4, PlcProtocol.MitsubishiMc3E => 9, _ => 8 };
-        byte[] h = new byte[header]; await stream.ReadExactlyAsync(h, ct);
+        byte[] h = new byte[header]; await stream.ReadExactlyAsync(h, ct).ConfigureAwait(false);
         long rest = protocol switch { PlcProtocol.SiemensS7 => Be(h, 2) - 4, PlcProtocol.MitsubishiMc3E => Le(h, 7), _ => U32(h, 4) };
         if (rest < 2 || rest > 8192 || (protocol == PlcProtocol.SiemensS7 && (h[0] != 3 || h[1] != 0)) || (protocol == PlcProtocol.OmronFinsTcp && !h.AsSpan(0, 4).SequenceEqual("FINS"u8))) throw new IOException("非法 PLC 报文头或长度。");
-        var f = new byte[header + (int)rest]; h.CopyTo(f, 0); await stream.ReadExactlyAsync(f.AsMemory(header), ct); return f;
+        var f = new byte[header + (int)rest]; h.CopyTo(f, 0);
+        await stream.ReadExactlyAsync(f.AsMemory(header), ct).ConfigureAwait(false);
+        return f;
     }
     public static byte[] Cotp(PlcOptions o)
     {

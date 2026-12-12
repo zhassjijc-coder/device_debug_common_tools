@@ -11,6 +11,10 @@ from operator import xor
 def encode(text: str, mode: str = "HEX") -> bytes:
     mode = mode.upper().replace("-", "")
     if mode == "HEX":
+        try:
+            return bytes.fromhex(text)
+        except ValueError:
+            pass  # Also accept 0x prefixes and separators outside normal HEX formatting.
         cleaned = re.sub(r"0[xX]", "", text)
         if re.search(r"[^0-9a-fA-F\s,:;_-]", cleaned):
             raise ValueError("HEX contains an invalid character")
@@ -32,12 +36,19 @@ def decode(data: bytes, mode: str = "HEX") -> str:
     return bytes(data).decode("ascii" if mode == "ASCII" else "utf-8", errors="replace")
 
 
+def _crc16_remainder(value):
+    for _ in range(8):
+        value = (value >> 1) ^ (0xA001 if value & 1 else 0)
+    return value
+
+
+_CRC16_TABLE = tuple(_crc16_remainder(value) for value in range(256))
+
+
 def crc16(data: bytes) -> int:
     result = 0xFFFF
     for byte in data:
-        result ^= byte
-        for _ in range(8):
-            result = (result >> 1) ^ (0xA001 if result & 1 else 0)
+        result = (result >> 8) ^ _CRC16_TABLE[(result ^ byte) & 255]
     return result
 
 

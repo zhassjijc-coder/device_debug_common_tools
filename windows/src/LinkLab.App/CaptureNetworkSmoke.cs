@@ -16,6 +16,7 @@ internal static class CaptureNetworkSmoke
         var settingsBefore = File.Exists(Preferences.FilePath) ? File.ReadAllBytes(Preferences.FilePath) : null;
         await WindowPlacementSmoke.Run(output);
         await PinnedImageSmoke.Run(output);
+        await TrafficSmoke.Run(output);
         var shell = new ShellViewModel(false, SystemSettingsSmoke.CreateRegistration());
         var window = new MainWindow(shell, false) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -16000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
         window.Show();

@@ -103,6 +103,9 @@ public partial class App : Application
                 if (!vm.Simulator.Running) throw new IOException("UI smoke: simulator failed to start: " + vm.Hub.Notice);
                 await vm.Master.Execute();
                 if (vm.Master.Rows.Count != 10 || vm.Master.Rows[0].Raw != "2300") throw new IOException("UI smoke: master read failed");
+                var firstRow = vm.Master.Rows[0];
+                await vm.Master.Execute();
+                if (!ReferenceEquals(firstRow, vm.Master.Rows[0])) throw new IOException("UI smoke: unchanged Modbus row was replaced");
                 vm.Master.Query.FunctionIndex = 5; vm.Master.Query.Address = "5"; vm.Master.Query.Values = "4321";
                 await vm.Master.Execute();
                 if (vm.Simulator.Memory.Get(LinkLab.Core.DataArea.HoldingRegisters, 5) != 4321) throw new IOException("UI smoke: write failed");

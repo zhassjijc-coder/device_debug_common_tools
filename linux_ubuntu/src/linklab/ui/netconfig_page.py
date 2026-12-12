@@ -46,6 +46,7 @@ class NetConfigPage(Page):
         self.selected: DeviceSnapshot | None = None
         self._reviewed: tuple[str, DeviceSettings] | None = None
         self._cancel = threading.Event()
+        self._discovering = False
         self._working = False
         self.card("设备发现与参数管理", "发现设备、读取参数，集中配置网络连接、串口与转化协议。")
         discovery = self.card("01  连接范围与设备发现", "选择连接设备的网卡，再搜索局域网或按 IP 定向查询。")
@@ -131,6 +132,7 @@ class NetConfigPage(Page):
         note.setWordWrap(True); note.setObjectName("muted"); edit.addWidget(note)
         logs = self.card("03  操作记录", "认证区域和扩展区域在全局报文记录中隐藏；模板不包含密码、DevID 或原始设备报文。")
         self.log = text_area("尚未发送网络报文。", readonly=True, height=150); logs.addWidget(self.log)
+        self.log.setMaximumBlockCount(300)
         logs.addLayout(row(button("清空日志", self.log.clear)))
         for widget in (self.name, self.address, self.mask, self.gateway, self.destination):
             widget.textChanged.connect(self.invalidate_review)
@@ -180,12 +182,11 @@ class NetConfigPage(Page):
             self.status.style().unpolish(self.status); self.status.style().polish(self.status); self.status.update()
         self.hub.set_notice(text)
         self.log.appendPlainText(f"[{time.strftime('%H:%M:%S')}] {text}")
-        if self.log.document().blockCount() > 300:
-            self.log.setPlainText("\n".join(self.log.toPlainText().splitlines()[-220:]))
 
-    def _run(self, work, done):
+    def _run(self, work, done, *, discovery=False):
         if self._working or self.closed:
             return False
+        self._discovering = discovery
         self._working = True; self._controls()
         def wrapped():
             try:
@@ -206,16 +207,23 @@ class NetConfigPage(Page):
         return started
 
     def search(self, broadcast: bool = True):
+        if self._working or self.closed:
+            return
         bind, target, timeout = self.interface.currentData() or "0.0.0.0", "255.255.255.255" if broadcast else self.target.text().strip(), self.timeout.value() / 1000
         self._status(f"正在{'搜索局域网' if broadcast else '按 IP 查询'}：{target}:1092…")
         def complete(devices):
+            merged = {} if broadcast else {d.identity: d for d in self.devices}
+            merged.update((d.identity, d) for d in devices)
+            self.devices[:] = merged.values()
             if broadcast:
-                self.devices.clear(); self.selected = None
-            for device in devices:
-                self._upsert(device)
+                self.selected = None
             self._render(devices[0].identity if devices else None)
             self._status(f"收到 {len(devices)} 台兼容设备应答。" if devices else "未收到兼容设备应答，请检查网卡、供电、网段与 UDP 1092 通信。")
-        self._run(lambda: self.client.discover(bind, target, broadcast=broadcast, timeout=timeout, cancel=self._cancel), complete)
+        self._run(lambda: self.client.discover(bind, target, broadcast=broadcast, timeout=timeout, cancel=self._cancel), complete, discovery=True)
+
+    def cancel_discovery(self):
+        if self._working and self._discovering:
+            self._cancel.set()
 
     def _upsert(self, device: DeviceSnapshot):
         for index, old in enumerate(self.devices):

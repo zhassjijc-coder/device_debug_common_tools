@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-import csv
 import json
 import struct
-from datetime import datetime
+from collections import deque
 from pathlib import Path
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, QSignalBlocker
 from PySide6.QtWidgets import QApplication, QFileDialog, QCheckBox, QLabel
 from .common import Page, combo, line, spin, button, row, form, text_area, table, configure_columns, set_cell
 from .industrial_pages import FUNCTIONS, parse_values
 from .communication_pages import CHECKSUMS
 from ..protocols import codec
 from ..protocols.modbus import build_pdu, build_rtu, build_tcp
+from ..services.export import write_records
 from .. import APP_NAME
 
 
@@ -27,6 +27,7 @@ class WorkbenchPage(Page):
         self.transaction = spin(1)
         self.values = line("100 200 300")
         self.custom = line("01 03 00 00 00 03")
+        self.custom.setMaxLength(65507 * 3)
         self.checksum = combo(CHECKSUMS, "CRC16")
         card.addLayout(form(报文类型=self.mode, 功能码=self.function, 站号=self.unit, 地址=self.address, 数量=self.count,
                             事务ID=self.transaction, 写入值=self.values, 自定义HEX=self.custom, 自定义校验=self.checksum))
@@ -35,17 +36,25 @@ class WorkbenchPage(Page):
         self.frame = text_area("01 03 00 00 00 03 05 CB")
         self.target = combo([])
         hub.connections_changed.connect(self.refresh_targets)
+        self.refresh_targets()
         self.length = QLabel("8 字节")
+        self._parsed = None
         self.frame.textChanged.connect(self._length)
         card.addWidget(self.frame)
         card.addLayout(row(self.length, button("复制", lambda: QApplication.clipboard().setText(self.frame.toPlainText())), self.target, button("发送报文", self.send_frame, True)))
         self.layout.addStretch()
 
     def _length(self):
+        self._parsed = None
         try:
-            self.length.setText(f"{len(codec.encode(self.frame.toPlainText(), 'HEX'))} 字节")
+            self.length.setText(f"{len(self._frame_bytes())} 字节")
         except ValueError:
             self.length.setText("HEX 格式待修正")
+
+    def _frame_bytes(self):
+        if self._parsed is None:
+            self._parsed = codec.encode(self.frame.toPlainText(), "HEX")
+        return self._parsed
 
     def generate(self):
         try:
@@ -74,7 +83,7 @@ class WorkbenchPage(Page):
             sender = self.hub.connections.get(self.target.currentText())
             if not sender:
                 raise ValueError("请先在串口或 TCP / UDP 模块启动连接")
-            data = codec.encode(self.frame.toPlainText(), "HEX")
+            data = self._frame_bytes()
             if not 1 <= len(data) <= 65507:
                 raise ValueError("报文长度必须为 1～65507 字节")
             target = self.target.currentText()
@@ -84,10 +93,12 @@ class WorkbenchPage(Page):
 
     def save_template(self):
         try:
-            codec.encode(self.frame.toPlainText(), "HEX")
+            data = self._frame_bytes()
+            if not 1 <= len(data) <= 65507:
+                raise ValueError("报文长度必须为 1～65507 字节")
             path, _ = QFileDialog.getSaveFileName(self, "保存报文模板", "frame.json", "JSON (*.json)")
             if path:
-                Path(path).write_text(json.dumps({"name": Path(path).stem, "hex": self.frame.toPlainText()}, ensure_ascii=False, indent=2), encoding="utf-8")
+                Path(path).write_text(json.dumps({"name": Path(path).stem, "hex": data.hex(" ").upper()}, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as exc:
             self.hub.set_notice(str(exc))
 
@@ -99,8 +110,12 @@ class WorkbenchPage(Page):
             if Path(path).stat().st_size > 2000000:
                 raise ValueError("模板文件过大")
             data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-            value = data.get("hex", data.get("Hex"))
+            value = data.get("hex", data.get("Hex")) if isinstance(data, dict) else None
+            if not isinstance(value, str):
+                raise ValueError("报文模板缺少 HEX 内容")
             raw = codec.encode(value, "HEX")
+            if not 1 <= len(raw) <= 65507:
+                raise ValueError("报文长度必须为 1～65507 字节")
             self.mode.setCurrentIndex(2)
             self.custom.setText(raw.hex(" ").upper())
             self.checksum.setCurrentText("None")
@@ -112,25 +127,29 @@ class WorkbenchPage(Page):
 class MonitorPage(Page):
     def __init__(self, hub, parent=None):
         super().__init__(hub, parent)
-        self.dirty = False
-        card = self.card("01  通信时间线", "保留最近 10,000 条记录；界面显示筛选后的最近 500 条，导出包含全部匹配记录。")
+        self._cursor = 0
+        self._criteria = None
+        card = self.card("01  通信时间线", "最多保留 10,000 条或 16 MiB 原始数据。表格显示最近 500 条匹配记录，选中查看完整内容。")
         self.filter = line("", "来源、报文或文本")
         self.direction = combo(["全部", "TX", "RX", "ERR"])
         self.paused = QCheckBox("暂停刷新")
-        self.filter.textChanged.connect(self.refresh)
+        self.search_timer = QTimer(self)
+        self.search_timer.setSingleShot(True)
+        self.search_timer.setInterval(180)
+        self.search_timer.timeout.connect(self.refresh)
+        self.filter.textChanged.connect(lambda: self.search_timer.start())
         self.direction.currentTextChanged.connect(self.refresh)
-        self.paused.toggled.connect(self.refresh)
+        self.paused.toggled.connect(self._resume)
         card.addLayout(row(self.filter, self.direction, self.paused, button("清空", self.clear), button("导出 CSV", lambda: self.export("csv")), button("导出 JSON", lambda: self.export("json"))))
         self.grid = table(["时间", "来源", "方向", "HEX / 内容", "说明"], min_height=280,
                           empty_text="还没有通信记录", empty_hint="启动串口或网络连接后，收发报文会显示在这里。")
         configure_columns(self.grid, [140, 150, 76, None, 190], minimum_stretch=240)
         self.grid.itemSelectionChanged.connect(self.selected)
         card.addWidget(self.grid)
-        self.timer = QTimer(self)
-        self.timer.setInterval(200)
-        self.timer.timeout.connect(self._tick)
-        self.timer.start()
-        hub.event.connect(lambda _: setattr(self, "dirty", True))
+        self.summary = QLabel()
+        self.summary.setObjectName("muted")
+        card.addWidget(self.summary)
+        hub.counters_changed.connect(self._tick)
         card = self.card("02  协议解析与校验")
         self.input = text_area("01 03 00 00 00 0A C5 CD", height=90)
         self.protocol = combo(["Modbus RTU", "Modbus TCP"])
@@ -148,40 +167,76 @@ class MonitorPage(Page):
         self.layout.addStretch()
         self.displayed = []
 
-    def _tick(self):
-        if self.dirty and not self.paused.isChecked():
+    def _tick(self, *_):
+        if self.isVisible() and not self.search_timer.isActive():
             self.refresh()
-            self.dirty = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+
+    def _resume(self, paused):
+        if not paused:
+            self.refresh()
+
+    @staticmethod
+    def _matches(entry, text, direction):
+        return (direction == "全部" or entry["direction"] == direction) and (
+            not text or any(text in entry[key].casefold() for key in ("source", "note", "text", "hex")))
 
     def entries(self):
-        text, direction = self.filter.text().lower(), self.direction.currentText()
-        return [entry for entry in self.hub.events if (direction == "全部" or entry["direction"] == direction)
-                and (not text or text in (entry["source"]+entry["hex"]+entry["text"]+entry["note"]).lower())]
+        text, direction = self.filter.text().casefold(), self.direction.currentText()
+        return [entry for entry in self.hub.events if self._matches(entry, text, direction)]
 
     def refresh(self):
-        if self.paused.isChecked():
+        if self.paused.isChecked() or self.closed:
             return
-        self.displayed = self.entries()[-500:]
-        self.grid.setRowCount(len(self.displayed))
-        for index, entry in enumerate(self.displayed):
-            for column, key in enumerate(("time", "source", "direction", "hex", "note")):
-                value = str(entry[key])
-                tone = {"TX": "info", "RX": "success", "ERR": "error"}.get(value) if key == "direction" else None
-                shown = value[:1200]
-                if key == "time":
-                    try:
-                        shown = datetime.fromisoformat(value).strftime("%H:%M:%S.%f")[:-3]
-                    except ValueError:
-                        pass
-                set_cell(self.grid, index, column, shown, tone=tone, tooltip=value)
+        self.search_timer.stop()
+        criteria = self.filter.text().casefold(), self.direction.currentText()
+        reset = criteria != self._criteria
+        first, self._cursor, batch = self.hub.changes(0 if reset else self._cursor)
+        self._criteria = criteria
+        additions = deque((entry for entry in batch if self._matches(entry, *criteria)), maxlen=500)
+        remove = len(self.displayed) if reset else max(0, len(self.displayed) + len(additions) - 500)
+        while remove < len(self.displayed) and self.displayed[remove].sequence < first:
+            remove += 1
+        if not reset and not remove and not additions:
+            self._summary()
+            return
+        scroll = self.grid.verticalScrollBar()
+        follow = reset or scroll.value() >= scroll.maximum() - 30
+        with QSignalBlocker(self.grid):
+            if remove:
+                if self.grid.currentRow() < remove:
+                    self.grid.setCurrentCell(-1, -1)
+                self.grid.model().removeRows(0, remove)
+                del self.displayed[:remove]
+            self.grid.setRowCount(len(self.displayed) + len(additions))
+            for entry in additions:
+                index = len(self.displayed)
+                self.displayed.append(entry)
+                data = entry["data"]
+                preview = data[:400].hex(" ").upper() + (f" … ({len(data)} B)" if len(data) > 400 else "")
+                for column, value in enumerate((entry["time"][11:23], entry["source"], entry["direction"], preview, entry["note"])):
+                    tone = {"TX": "info", "RX": "success", "ERR": "error"}.get(value) if column == 2 else None
+                    set_cell(self.grid, index, column, value[:1200], tone=tone, tooltip=entry["time"] if column == 0 else value[:1200])
         if not self.displayed and (self.filter.text() or self.direction.currentIndex()):
             self.grid.set_empty_text("没有匹配的记录", "调整来源、方向或搜索内容后重试。")
         else:
             self.grid.set_empty_text("还没有通信记录", "启动串口或网络连接后，收发报文会显示在这里。")
-        self.grid.scrollToBottom()
+        if follow:
+            self.grid.scrollToBottom()
+        self._summary()
+
+    def _summary(self):
+        self.summary.setText(f"当前显示 {len(self.displayed)} 条 · 已滚动淘汰 {self.hub.evicted:,} 条 · 导出包含缓存中全部匹配记录")
 
     def clear(self):
         self.hub.clear()
+        self.displayed.clear()
+        self.grid.setRowCount(0)
+        self._criteria = None
+        self._summary()
         self.refresh()
 
     def selected(self):
@@ -192,23 +247,20 @@ class MonitorPage(Page):
             self.details.setPlainText(f"{entry['source']} · {entry['note']}\nUTF-8：{entry['text']}")
 
     def export(self, extension):
+        if self.busy:
+            self.hub.set_notice("正在导出，请等待本次导出完成")
+            return
         path, _ = QFileDialog.getSaveFileName(self, "导出通信记录", APP_NAME+"-通信记录."+extension, f"{extension.upper()} (*.{extension})")
         if not path:
             return
-        try:
-            entries = [{key: value for key, value in entry.items() if key != "data"} for entry in self.entries()]
-            if extension == "json":
-                Path(path).write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
-            else:
-                with open(path, "w", encoding="utf-8-sig", newline="") as stream:
-                    writer = csv.DictWriter(stream, fieldnames=["time", "source", "direction", "hex", "text", "note"])
-                    writer.writeheader()
-                    for entry in entries:
-                        # Keep spreadsheet software from treating device-controlled text as formulas.
-                        writer.writerow({key: "'"+str(value) if str(value).startswith(("=", "+", "-", "@")) else value for key, value in entry.items()})
-            self.hub.set_notice(f"已导出 {len(entries)} 条记录")
-        except Exception as exc:
-            self.hub.set_notice(str(exc))
+        snapshot = self.hub.events
+        criteria = self.filter.text().casefold(), self.direction.currentText()
+        fields = ("time", "source", "direction", "hex", "text", "note")
+        def write():
+            records = ({key: entry[key] for key in fields} for entry in snapshot if self._matches(entry, *criteria))
+            return write_records(path, extension, fields, records)
+        self.hub.set_notice("正在导出通信记录…")
+        self.submit(write, lambda count: self.hub.set_notice(f"已导出 {count} 条记录"))
 
     def analyze(self):
         try:
@@ -256,4 +308,4 @@ class MonitorPage(Page):
 
     def close_resources(self):
         super().close_resources()
-        self.timer.stop()
+        self.search_timer.stop()

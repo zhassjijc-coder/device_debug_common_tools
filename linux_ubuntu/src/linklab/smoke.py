@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QComboBox, QScrollArea
 from .ui.main_window import MainWindow, MODULES
 from .capture.editor import CaptureOverlay, DesktopFrame
 from .protocols.zlan import DeviceSettings, DeviceSnapshot
-from . import APP_NAME
+from . import APP_NAME, __version__
 
 
 def run(app, output: Path):
@@ -26,10 +26,10 @@ def run(app, output: Path):
     failures = []
     app.processEvents()
     try:
-        assert len(window.pages) == 11
+        assert len(window.nav_buttons) == 11 and set(window.pages) == {"home", "settings"}
         assert "virtualserial" not in window.pages
         assert not window.settings.controller.enabled
-        findings.append("PASS 1.1 / 10 tools, settings pinned below navigation; virtual serial hidden; capture default off.")
+        findings.append(f"PASS {__version__} / 10 tools, settings pinned below navigation; virtual serial hidden; capture default off.")
         for key, *_ in MODULES:
             window.navigate(key)
             app.processEvents()

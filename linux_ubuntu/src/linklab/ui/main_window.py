@@ -123,6 +123,26 @@ class HomePage(Page):
         self.layout.addStretch()
 
 
+class _Pages(dict):
+    """Indexing opens a module; iteration and get() only visit loaded pages."""
+    factories = {
+        "serial": SerialPage, "network": NetworkPage, "netconfig": NetConfigPage,
+        "master": MasterPage, "simulator": SimulatorPage, "workbench": WorkbenchPage,
+        "monitor": MonitorPage, "plc": PlcPage, "mqtt": MqttPage,
+    }
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+
+    def __missing__(self, key):
+        page = self.factories[key](self.window.hub)
+        self.window.restore_page(key, page)
+        self.window.stack.addWidget(page)
+        self[key] = page
+        return page
+
+
 class MainWindow(QMainWindow):
     def __init__(self, *, test_mode=False):
         super().__init__()
@@ -208,14 +228,12 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         workspace_layout.addWidget(self.stack, 1)
         split.addWidget(workspace, 1)
-        self.pages = {
-            "home": HomePage(self.hub, self.navigate), "serial": SerialPage(self.hub), "network": NetworkPage(self.hub),
-            "master": MasterPage(self.hub), "simulator": SimulatorPage(self.hub), "workbench": WorkbenchPage(self.hub),
-            "monitor": MonitorPage(self.hub), "plc": PlcPage(self.hub), "mqtt": MqttPage(self.hub),
-            "netconfig": NetConfigPage(self.hub), "settings": SettingsPage(self.hub, test_mode=test_mode)}
-        for key, *_ in MODULES:
-            self.stack.addWidget(self.pages[key])
-        self.settings = self.pages["settings"]
+        self.pages = _Pages(self)
+        self.pages["home"] = HomePage(self.hub, self.navigate)
+        # Tray actions and capture shortcuts must work even before the first visit.
+        self.settings = self.pages["settings"] = SettingsPage(self.hub, test_mode=test_mode)
+        for page in self.pages.values():
+            self.stack.addWidget(page)
         self.settings.request_hide.connect(self.hide_to_tray)
         self.settings.controller.ocr_ready.connect(self.show_ocr)
         self.tray = None
@@ -237,6 +255,7 @@ class MainWindow(QMainWindow):
         self.hub.counters_changed.connect(lambda tx, rx: self.counter_label.setText(f"TX  {tx} B     RX  {rx} B"))
         self.hub.notice.connect(lambda message: self.statusBar().showMessage(message[:500], 20000))
         self.state_path = self.settings.controller.store.path.with_name("ui-state.json") if hasattr(self.settings.controller, "store") else self._state_path()
+        self._saved = {}
         self.restore_state()
         self.navigate("home")
         self.statusBar().showMessage("准备就绪 · 连接与发送均由你主动操作")
@@ -253,7 +272,7 @@ class MainWindow(QMainWindow):
         return base/"LinkLabQt"/"ui-state.json"
 
     def navigate(self, key):
-        if key not in self.pages:
+        if key not in self.nav_buttons:
             key = "home"
         self.stack.setCurrentWidget(self.pages[key])
         for item, button_ in self.nav_buttons.items():
@@ -287,8 +306,7 @@ class MainWindow(QMainWindow):
         # The capture controller owns the selectable OCR result window.
         self.hub.set_notice(f"文字识别完成：{len(text)} 个字符")
 
-    def state_fields(self):
-        fields = {"serial": ["port", "baud", "bits", "parity", "stopbits"],
+    _fields = {"serial": ["port", "baud", "bits", "parity", "stopbits"],
                   "network": ["mode", "host", "port", "local_host", "local_port"],
                   "master": ["mode", "host", "port", "serial", "baud", "unit", "parity", "stopbits", "function", "address", "count", "values", "interval", "type", "order"],
                   "simulator": ["mode", "host", "port", "serial", "baud", "unit", "parity", "stopbits"],
@@ -296,17 +314,22 @@ class MainWindow(QMainWindow):
                   "mqtt": ["transport", "protocol", "host", "port", "client_id", "username", "keepalive", "timeout", "session_expiry", "ca_file", "cert_file", "key_file", "will_topic", "will_payload", "will_qos", "reconnect", "clean_session", "will_retain", "publish_topic", "publish_format", "publish_qos", "retain"],
                   "netconfig": ["target", "timeout"],
                   "workbench": ["mode", "function", "unit", "address", "count", "transaction", "values", "custom", "checksum"]}
-        for page_key, names in fields.items():
-            for name in names:
-                yield page_key+"."+name, getattr(self.pages[page_key], name)
 
     def save_state(self):
         if self.test_mode:
             return
         try:
             data = {"dark": self.dark}
-            for key, widget in self.state_fields():
-                data[key] = widget.currentText() if isinstance(widget, QComboBox) else widget.value() if isinstance(widget, QSpinBox) else widget.isChecked() if isinstance(widget, QCheckBox) else widget.text()
+            for page_key, names in self._fields.items():
+                page = self.pages.get(page_key)
+                for name in names:
+                    key = f"{page_key}.{name}"
+                    if page is None:
+                        if key in self._saved:
+                            data[key] = self._saved[key]
+                        continue
+                    widget = getattr(page, name)
+                    data[key] = widget.currentText() if isinstance(widget, QComboBox) else widget.value() if isinstance(widget, QSpinBox) else widget.isChecked() if isinstance(widget, QCheckBox) else widget.text()
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.state_path.with_suffix(".tmp")
             temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -322,21 +345,30 @@ class MainWindow(QMainWindow):
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return
-            for key, widget in self.state_fields():
-                if key not in data:
-                    continue
-                if isinstance(widget, QComboBox):
-                    widget.setCurrentText(str(data[key]))
-                elif isinstance(widget, QSpinBox):
-                    widget.setValue(int(data[key]))
-                elif isinstance(widget, QCheckBox):
-                    widget.setChecked(data[key] is True)
-                else:
-                    widget.setText(str(data[key]))
+            self._saved = data
             if data.get("dark") is True:
                 self.toggle_theme()
         except (OSError, ValueError, TypeError):
             pass
+
+    def restore_page(self, key, page):
+        for name in self._fields.get(key, ()):
+            field = f"{key}.{name}"
+            if field not in self._saved:
+                continue
+            widget = getattr(page, name)
+            value = self._saved[field]
+            try:
+                if isinstance(widget, QComboBox):
+                    widget.setCurrentText(str(value))
+                elif isinstance(widget, QSpinBox):
+                    widget.setValue(int(value))
+                elif isinstance(widget, QCheckBox):
+                    widget.setChecked(value is True)
+                else:
+                    widget.setText(str(value))
+            except (ValueError, TypeError, OverflowError):
+                continue
 
     def closeEvent(self, event):
         if self._closed:
@@ -351,9 +383,13 @@ class MainWindow(QMainWindow):
         self._closing = True
         self.setEnabled(False)
         for key in ("serial", "network"):
-            self.pages[key].sender.stop()
+            if key in self.pages:
+                self.pages[key].sender.stop()
         for key in ("master", "plc"):
-            self.pages[key].poll.setChecked(False)
+            if key in self.pages:
+                self.pages[key].poll.setChecked(False)
+        if "netconfig" in self.pages:
+            self.pages["netconfig"].cancel_discovery()
         self.save_state()
         self._finish_close()
 

@@ -7,7 +7,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>LinkLab</AssemblyName>
     <RootNamespace>LinkLab.App</RootNamespace>
-    <Version>1.1</Version>
+    <Version>1.2</Version>
     <Title>设备联调工具｜串口、Modbus、PLC、MQTT 调试工具箱</Title>
     <AssemblyTitle>设备联调工具｜串口、Modbus、PLC、MQTT 调试工具箱</AssemblyTitle>
     <Product>设备联调工具</Product>

@@ -29,16 +29,31 @@ public sealed class ShellViewModel : Observable
     public Hub Hub { get; } = new();
     public SerialVm Serial { get; }
     public NetworkVm Network { get; }
-    public NetworkConfigVm NetworkConfig { get; }
+    private NetworkConfigVm? _networkConfig;
+    public NetworkConfigVm NetworkConfig => _networkConfig ??= Restore("netconfig", new NetworkConfigVm(Hub));
     public MasterVm Master { get; }
-    public SimulatorVm Simulator { get; }
+    private SimulatorVm? _simulator;
+    public SimulatorVm Simulator
+    {
+        get
+        {
+            if (_simulator is null)
+            {
+                _simulator = Restore("simulator", new SimulatorVm(Hub));
+                Restore("simSerial", _simulator.Serial);
+                _simulator.RefreshCommand.Execute(null);
+            }
+            return _simulator;
+        }
+    }
     public WorkbenchVm Workbench { get; }
     public MonitorVm Monitor { get; }
     public PlcVm Plc { get; }
     public MqttVm Mqtt { get; }
     public QuickVm Quick { get; }
     public SystemSettingsVm SystemSettings { get; }
-    public VirtualSerialVm VirtualSerial { get; }
+    private VirtualSerialVm? _virtualSerial;
+    public VirtualSerialVm VirtualSerial => _virtualSerial ??= Restore("virtualSerial", new VirtualSerialVm(this));
     public HomeVm Home { get; }
     public ObservableCollection<NavigationItem> Navigation { get; } =
     [
@@ -62,7 +77,7 @@ public sealed class ShellViewModel : Observable
     public int ToolCount => Navigation.Count - 1;
     public NavigationItem? SelectedModule { get => IsSettingsSelected ? null : SelectedNav; set { if (value is not null) SelectedNav = value; } }
     public bool IsSettingsSelected => SelectedNav.Key == "quick";
-    public string VersionLabel => "设备联调工具  /  " + (typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.1");
+    public string VersionLabel => "设备联调工具  /  " + (typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.2");
     private NavigationItem _selected = null!;
     public NavigationItem SelectedNav { get => _selected; set { if (value is not null && Set(ref _selected, value)) { Raise(nameof(CurrentPage)); Raise(nameof(CurrentTitle)); Raise(nameof(CurrentSubtitle)); Raise(nameof(IsSettingsSelected)); Raise(nameof(SelectedModule)); if (value.Key == "virtualserial") VirtualSerial.RefreshCommand.Execute(null); } } }
     public object CurrentPage => SelectedNav.Key switch { "serial" => Serial, "network" => Network, "netconfig" => NetworkConfig, "master" => Master, "simulator" => Simulator, "workbench" => Workbench, "monitor" => Monitor, "plc" => Plc, "mqtt" => Mqtt, "quick" => Quick, "virtualserial" => VirtualSerial, _ => Home };
@@ -77,36 +92,46 @@ public sealed class ShellViewModel : Observable
         _preferences = useSettings ? Preferences.Load() : new();
         _preferences.UpgradeTheme();
         if (!VirtualSerialVisible) Navigation.Remove(Navigation.First(item => item.Key == "virtualserial"));
-        Serial = new(Hub); Network = new(Hub); Master = new(Hub); Simulator = new(Hub); Workbench = new(Hub); Monitor = new(Hub); Plc = new(Hub); Mqtt = new(Hub); Quick = new(Hub); Home = new(this);
-        NetworkConfig = new(Hub);
-        VirtualSerial = new(this);
+        Serial = new(Hub); Network = new(Hub); Master = new(Hub); Workbench = new(Hub); Monitor = new(Hub); Plc = new(Hub); Mqtt = new(Hub); Quick = new(Hub); Home = new(this);
         SystemSettings = new(Hub, useSettings ? Save : () => { }, startup ?? new WindowsStartupRegistration()); Quick.System = SystemSettings;
         _selected = Navigation[0];
         NavigateCommand = new(p => Navigate(p?.ToString() ?? "home"));
         ThemeCommand = new(() => { _preferences.Light = !_preferences.Light; App.ApplyTheme(_preferences.Light); });
         SaveCommand = new(() => { try { Save(); Hub.Notice = "所有连接参数与界面偏好已保存"; } catch (Exception ex) { Hub.Error(ex); } });
         Transfer(false); SystemSettings.Initialize(); App.ApplyTheme(_preferences.Light);
-        try { Simulator.Refresh(); } catch (Exception ex) { Hub.Error(ex); }
     }
     public void Navigate(string key) => SelectedNav = Navigation.FirstOrDefault(x => x.Key == key) ?? Navigation[0];
+    private T Restore<T>(string prefix, T page) where T : Observable
+    {
+        _preferences.Transfer(prefix, page, false);
+        return page;
+    }
     private void Transfer(bool save)
     {
-        (string, object)[] objects = [("serial", Serial.Config), ("serialSender", Serial.Sender), ("network", Network), ("networkSender", Network.Sender), ("master", Master), ("masterQuery", Master.Query), ("masterSerial", Master.Serial), ("simulator", Simulator), ("simSerial", Simulator.Serial), ("workbench", Workbench), ("builderQuery", Workbench.Query), ("monitor", Monitor)];
+        (string, object)[] objects = [("serial", Serial.Config), ("serialSender", Serial.Sender), ("network", Network), ("networkSender", Network.Sender), ("master", Master), ("masterQuery", Master.Query), ("masterSerial", Master.Serial), ("workbench", Workbench), ("builderQuery", Workbench.Query), ("monitor", Monitor)];
+        if (save && _simulator is not null)
+        {
+            _preferences.Transfer("simulator", _simulator, true);
+            _preferences.Transfer("simSerial", _simulator.Serial, true);
+        }
         foreach (var (key, obj) in objects) _preferences.Transfer(key, obj, save);
         _preferences.Transfer("plc", Plc, save);
         _preferences.Transfer("mqtt", Mqtt, save);
-        _preferences.Transfer("netconfig", NetworkConfig, save);
+        if (save && _networkConfig is not null) _preferences.Transfer("netconfig", _networkConfig, true);
         _preferences.Transfer("quick", Quick, save);
         _preferences.Transfer("system", SystemSettings, save);
-        _preferences.Transfer("virtualSerial", VirtualSerial, save);
+        if (save && _virtualSerial is not null) _preferences.Transfer("virtualSerial", _virtualSerial, true);
     }
     public void Save() { Transfer(true); _preferences.Save(); }
     public async Task Close(bool save = true)
     {
         Quick.Close();
-        await VirtualSerial.Close();
-        await NetworkConfig.Close();
-        await Task.WhenAll(Serial.Close(), Network.Close(), Master.Close(), Simulator.Close(), Plc.Close(), Mqtt.Close());
+        if (_virtualSerial is not null) await _virtualSerial.Close();
+        if (_networkConfig is not null) await _networkConfig.Close();
+        await Task.WhenAll(Serial.ConnectCommand.Completion, Network.ConnectCommand.Completion, _simulator?.ToggleCommand.Completion ?? Task.CompletedTask);
+        await Task.WhenAll(Serial.Close(), Network.Close(), Master.Close(), _simulator?.Close() ?? Task.CompletedTask, Plc.Close(), Mqtt.Close(),
+            Monitor.ExportCommand.Completion, Monitor.ImportCommand.Completion, Mqtt.ExportCommand.Completion);
+        Hub.Close();
         if (save) Save();
     }
 }

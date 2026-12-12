@@ -2,7 +2,7 @@
 
 # Device Debug Tools | Serial, Modbus, PLC & MQTT Debugging Toolbox
 
-The Python Qt edition of **Device Debug Tools** (设备联调工具) is implemented with **Python and PySide6 / Qt Widgets** for Ubuntu and is also runnable on Windows. Current version: **1.1**. Light theme by default, optional dark theme, and System settings pinned at the bottom. Serial, Modbus and PLC protocols are independent implementations; MQTT uses Eclipse Paho. No HslCommunication or paid vendor DLL is required.
+The Python Qt edition of **Device Debug Tools** (设备联调工具) is implemented with **Python and PySide6 / Qt Widgets** for Ubuntu and is also runnable on Windows. Current version: **1.2**. Light theme by default, optional dark theme, and System settings pinned at the bottom. Serial, Modbus and PLC protocols are independent implementations; MQTT uses Eclipse Paho. No HslCommunication or paid vendor DLL is required.
 
 ![Device Debug Tools · Python Qt workspace](docs/images/home.png)
 
@@ -40,13 +40,13 @@ Virtual serial remains hidden. Use existing `/dev/ttyUSB*`, `/dev/ttyACM*` or CO
 
 ### Portable binaries
 
-Download from [V1.1 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1); no source checkout or Python installation is needed:
+Download from [V1.2 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2); no source checkout or Python installation is needed:
 
 | Archive | Platform | Entry point |
 | --- | --- | --- |
-| `LinkLab-1.1-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
-| `LinkLab-1.1-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
-| `LinkLab-1.1-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64 (glibc 2.39) | `./LinkLabQt` |
+| `LinkLab-1.2-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
+| `LinkLab-1.2-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
+| `LinkLab-1.2-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64 (glibc 2.39) | `./LinkLabQt` |
 
 On Linux, `uname -m` reports `x86_64` for AMD64 or `aarch64` for ARM64; ARM32 is not supported. Extract with `tar -xzf`, enter the directory and run `./LinkLabQt`. Keep the whole folder. Install the desktop libraries/fonts/OCR packages from the apt command below, but skip Python setup for portable builds. Windows Qt includes OCR engine/models.
 
@@ -119,6 +119,9 @@ See JetBrains' official [interpreter setup](https://www.jetbrains.com/help/pycha
 
 On first display, the main window fits and centers within the available area of the screen under the pointer, including its native frame/title bar and accounting for display scaling and small screens. Tray restoration preserves later manual adjustments. On Wayland, the compositor controls window positioning and may ignore centering requests.
 
+- The home and settings pages load at startup. Other modules load and restore their settings on first use. Set the local TCP or UDP port to 0 to let the system choose a port, then check the connection status for the assigned number.
+- The traffic monitor keeps up to 10,000 recent records or 16 MiB of raw data. Select one of the latest 500 matching rows to inspect its cached contents. Background CSV and JSON exports include all cached records matching the filter. The frame builder accepts WPF HEX templates and turns off automatic checksum appending on import.
+- The MQTT list keeps the latest 500 messages and up to 64 KiB of each received payload. Byte counters use the original size. MQTT exports flag truncated payloads.
 - **UI controls**: Dropdowns mark the selected option and show full text on hover. Scrolling over an unfocused dropdown does not change its value. Drag table headers to resize columns; narrow windows scroll within the table, and colored badges distinguish states.
 - **PLC roles**: Use the top dropdown to choose client/monitoring or server/simulated memory. In server mode, set the listening IP and port, start the server, then read or write its memory. Switch back to the client to connect to the same simulator. Role selection starts no communication; switching to the server stops client polling.
 - **Connect PLC**: The client button opens a real connection and verifies S7/FINS handshakes; MC 3E reports TCP connectivity. Connection failures show the endpoint and reason beside the controls. Adjust the timeout and retry if needed. Connecting does not read or write PLC memory. Changing connection parameters releases the old connection; read/write actions can still connect on demand.
@@ -137,7 +140,7 @@ bash linux_ubuntu/scripts/test.sh
 python3 scripts/package-source.py
 ```
 
-Windows provides `linux_ubuntu/scripts/test.ps1`. Generated results go to `linux_ubuntu/artifacts/`; the combined source ZIP goes to `windows/artifacts/LinkLab-1.1-all-platforms-source.zip`. See [verification notes](docs/testing.en.md).
+Windows provides `linux_ubuntu/scripts/test.ps1`. Generated results go to `linux_ubuntu/artifacts/`; the combined source ZIP goes to `windows/artifacts/LinkLab-1.2-all-platforms-source.zip`. See [verification notes](docs/testing.en.md).
 
 The only Git ignore file is at the repository root, covering both platforms' build output, virtual environments, caches, logs, archives, secrets and local AI notes while retaining public documentation, screenshots and licenses.
 

@@ -37,11 +37,14 @@ public sealed class PlcVm : PageVm
     private string _status = "未连接 · 点击连接 PLC，或在首次读写时自动连接", _serverStatus = "通信模拟器 · 启动后可供外部上位机连接";
     private PlcRequest? _displayRequest;
     private WordOrder _displayOrder;
+    private PlcRequest? _lastRead;
+    private WordOrder _lastOrder;
+    private byte[] _lastValues = [];
     [Saved] public int ProtocolIndex { get => _protocol; set { if (value is < 0 or > 2 || !CanSelectProtocol) return; if (Set(ref _protocol, value)) { ConnectionSettingsChanged(); SetDefaults(); Raise(nameof(IsS7)); Raise(nameof(IsMc)); Raise(nameof(IsFins)); Raise(nameof(ProtocolHelp)); } } }
     public PlcProtocol Protocol => (PlcProtocol)ProtocolIndex;
     public string[] Protocols { get; } = ["西门子 · S7 TCP", "三菱 · MC 3E Binary", "欧姆龙 · FINS/TCP"];
     public string[] Modes { get; } = ["客户端 / 监视", "服务器 / 模拟内存"];
-    public int Mode { get => _mode; set { Set(ref _mode, value); Raise(nameof(IsClient)); Raise(nameof(IsServer)); } }
+    public int Mode { get => _mode; set { if (!Set(ref _mode, value)) return; if (IsServer) _poll?.Cancel(); Raise(nameof(IsClient)); Raise(nameof(IsServer)); } }
     public bool IsClient => Mode == 0;
     public bool IsServer => Mode == 1;
     public bool IsS7 => ProtocolIndex == 0;
@@ -177,7 +180,11 @@ public sealed class PlcVm : PageVm
             byte[] data = await connection.ExecuteAsync(request, Int(Timeout, 100, 60000, "超时"), _requestStop.Token);
             _requestStop.Token.ThrowIfCancellationRequested();
             if (version != _settingsVersion || !ReferenceEquals(connection, _connection)) throw new OperationCanceledException("连接参数已改变，请重新连接。");
-            Fill(ClientRows, request, data, order);
+            bool sameLayout = _lastRead == request && _lastOrder == order && ClientRows.Count == request.Count;
+            Fill(ClientRows, request, data, order, sameLayout ? _lastValues : null);
+            _lastRead = request;
+            _lastOrder = order;
+            _lastValues = data;
             Frame = ByteTools.Hex(_lastFrame); Raise(nameof(Frame));
             Status = $"{(write ? "写入" : "读取")}成功 · {request.Count} 个值 · {timer.ElapsedMilliseconds} ms · {DateTime.Now:HH:mm:ss}"; Hub.Notice = Status;
         }
@@ -190,15 +197,31 @@ public sealed class PlcVm : PageVm
         Status = ex is OperationCanceledException ? "操作已停止 · 未继续发送请求" : $"{(connecting ? "连接失败" : "操作失败")} · {Host.Trim()}:{Port}：{ex.Message}";
         Hub.Notice = Status;
     }
-    private static void Fill(ObservableCollection<PlcRow> rows, PlcRequest request, byte[] data, WordOrder order)
+    private static void Fill(ObservableCollection<PlcRow> rows, PlcRequest request, byte[] data, WordOrder order, byte[]? previous = null)
     {
-        rows.Clear(); int size = PlcValues.Size(request.Type);
-        for (int i = 0; i < request.Count; i++) rows.Add(new() { Address = request.Address.Advance(i, request.Type).Display, Hex = ByteTools.Hex(data.AsSpan(i * size, size)), Value = PlcValues.Decode(data.AsSpan(i * size, size), request.Type, order) });
+        int size = PlcValues.Size(request.Type);
+        while (rows.Count > request.Count) rows.RemoveAt(rows.Count - 1);
+        for (int index = 0; index < request.Count; index++)
+        {
+            var bytes = data.AsSpan(index * size, size);
+            if (previous is not null && bytes.SequenceEqual(previous.AsSpan(index * size, size))) continue;
+            string address = request.Address.Advance(index, request.Type).Display;
+            string hex = ByteTools.Hex(bytes), value = PlcValues.Decode(bytes, request.Type, order);
+            if (index < rows.Count && rows[index].Address == address && rows[index].Hex == hex)
+            {
+                rows[index].Value = value;
+                continue;
+            }
+            var row = new PlcRow { Address = address, Hex = hex, Value = value };
+            if (index == rows.Count) rows.Add(row); else rows[index] = row;
+        }
     }
     public void Refresh() { var req = Build(); Fill(MemoryRows, req, Memory.Read(req.Address, req.ByteCount), Order); _displayRequest = req; _displayOrder = Order; }
     public void Apply()
     {
         if (_displayRequest is null || _displayRequest.Address.Protocol != Protocol) throw new InvalidOperationException("请先载入要编辑的数据区。");
+        if (_displayRequest != Build() || _displayOrder != Order || MemoryRows.Count != _displayRequest.Count)
+            throw new InvalidOperationException("地址、数量或格式已改变，请重新读取模拟内存再编辑。");
         byte[] data = MemoryRows.SelectMany(x => PlcValues.Encode(x.Value, _displayRequest.Type, _displayOrder)).ToArray();
         Memory.Write(_displayRequest.Address, data); Fill(MemoryRows, _displayRequest, data, _displayOrder); Hub.Notice = "模拟内存已更新，外部客户端可以读取。";
     }

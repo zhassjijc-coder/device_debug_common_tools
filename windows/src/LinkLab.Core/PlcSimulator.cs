@@ -27,8 +27,8 @@ public sealed class PlcSimulator(PlcMemory memory, string bind, int port) : IAsy
         {
             while (!_stop.IsCancellationRequested)
             {
-                var client = await _listener!.AcceptTcpClientAsync(_stop.Token);
-                if (_clients.Count >= 64) { client.Dispose(); continue; }
+                var client = await _listener!.AcceptTcpClientAsync(_stop.Token).ConfigureAwait(false);
+                if (_stop.IsCancellationRequested || _clients.Count >= 64) { client.Dispose(); continue; }
                 int id = Interlocked.Increment(ref _next); client.NoDelay = true; _clients[id] = client;
                 Task task = Serve(id, client); _tasks[id] = task;
                 _ = task.ContinueWith(_ => _tasks.TryRemove(id, out var ignored), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -46,8 +46,8 @@ public sealed class PlcSimulator(PlcMemory memory, string bind, int port) : IAsy
             while (!_stop.IsCancellationRequested)
             {
                 using var idle = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token); idle.CancelAfter(TimeSpan.FromMinutes(5));
-                var request = await PlcWire.ReadFrame(stream, memory.Protocol, idle.Token); Record("RX", request, peer);
-                byte[] reply = session.Process(request); await stream.WriteAsync(reply, _stop.Token); Record("TX", reply, peer);
+                var request = await PlcWire.ReadFrame(stream, memory.Protocol, idle.Token).ConfigureAwait(false); Record("RX", request, peer);
+                byte[] reply = session.Process(request); await stream.WriteAsync(reply, _stop.Token).ConfigureAwait(false); Record("TX", reply, peer);
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException or ArgumentException)
@@ -57,8 +57,12 @@ public sealed class PlcSimulator(PlcMemory memory, string bind, int port) : IAsy
     private void Record(string direction, byte[] bytes, string peer, string note = "") => Traffic?.Invoke(new(DateTimeOffset.Now, $"PLC 模拟 {memory.Protocol}", direction, bytes, peer, note));
     public async ValueTask DisposeAsync()
     {
-        await _stop.CancelAsync(); _listener?.Stop(); foreach (var client in _clients.Values) client.Dispose();
-        if (_accept is not null) await _accept; await Task.WhenAll(_tasks.Values); _stop.Dispose();
+        await _stop.CancelAsync().ConfigureAwait(false);
+        _listener?.Stop();
+        if (_accept is not null) await _accept.ConfigureAwait(false);
+        foreach (var client in _clients.Values) client.Dispose();
+        await Task.WhenAll(_tasks.Values).ConfigureAwait(false);
+        _stop.Dispose();
     }
 }
 

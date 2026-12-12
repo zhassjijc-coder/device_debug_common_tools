@@ -2,7 +2,7 @@
 
 # 设备联调工具｜串口、Modbus、PLC、MQTT 调试工具箱
 
-**设备联调工具**的 Python Qt 版，面向 Ubuntu，使用 **Python + PySide6 / Qt Widgets** 实现，也可在 Windows 上运行。当前版本 **1.1**。默认白色主题，可切换深色；系统配置固定在侧栏底部。串口、Modbus 和 PLC 协议使用独立实现，MQTT 使用 Eclipse Paho；不依赖 HslCommunication 或付费厂家 DLL。
+**设备联调工具**的 Python Qt 版，面向 Ubuntu，使用 **Python + PySide6 / Qt Widgets** 实现，也可在 Windows 上运行。当前版本 **1.2**。默认白色主题，可切换深色；系统配置固定在侧栏底部。串口、Modbus 和 PLC 协议使用独立实现，MQTT 使用 Eclipse Paho；不依赖 HslCommunication 或付费厂家 DLL。
 
 ![设备联调工具 · Python Qt 工作台](docs/images/home.png)
 
@@ -40,13 +40,13 @@
 
 ### 直接运行便携版
 
-从 [V1.1 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.1) 下载对应包，无需安装 Python 或下载源码：
+从 [V1.2 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2) 下载对应包，无需安装 Python 或下载源码：
 
 | 包名 | 系统/架构 | 入口 |
 | --- | --- | --- |
-| `LinkLab-1.1-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
-| `LinkLab-1.1-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
-| `LinkLab-1.1-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64（glibc 2.39） | `./LinkLabQt` |
+| `LinkLab-1.2-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
+| `LinkLab-1.2-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
+| `LinkLab-1.2-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64（glibc 2.39） | `./LinkLabQt` |
 
 Linux 用 `uname -m` 查看架构：`x86_64` 选择 AMD64，`aarch64` 选择 ARM64（不支持 32 位 ARM）。用 `tar -xzf 包名.tar.gz` 解压并进入目录运行。保留整个文件夹；Linux 仍需安装下方 apt 命令中的系统库、字体及 OCR 组件，便携版无需执行 Python setup 脚本。Windows Qt 包已附带 OCR 引擎和模型。
 
@@ -119,6 +119,9 @@ PyCharm 菜单参考官方的 [解释器配置](https://www.jetbrains.com/help/p
 
 主窗口首次显示时，按鼠标所在屏幕的可用区域自适应大小并居中，计算包含系统窗框和标题栏，兼容显示缩放及小屏幕。手动调整后，托盘恢复时保留当前布局。Wayland 下窗口位置由桌面合成器决定，居中请求可能不生效。
 
+- 工作台和系统配置随程序启动，其他模块首次打开时加载并恢复参数。TCP / UDP 本地端口填 0 时，启动后可在连接状态中查看系统分配的端口。
+- “监视与工具”保留最近 10,000 条通信记录，原始数据上限为 16 MiB。表格显示最近 500 条匹配项，选中可查看缓存内容。CSV 和 JSON 在后台导出缓存中所有符合当前筛选条件的记录。“报文工作台”可导入 WPF 版的 HEX 模板，导入后默认关闭追加校验码。
+- MQTT 列表保留最近 500 条消息。单条接收负载最多保留前 64 KiB，字节统计按原始长度计算，MQTT 导出会标明是否截断。
 - **界面操作**：下拉菜单显示当前选项，长文本可悬停查看；未聚焦的下拉框不会因页面滚动误切参数。表格支持拖动列宽，窄窗口可在表内横向滚动，状态通过颜色标签区分。
 - **PLC 工作角色**：顶部下拉选择“客户端 / 监视”或“服务器 / 模拟内存”。服务端模式中设置监听 IP 和端口，点击“启动服务器”，再读写模拟内存；切回客户端可连接同一模拟器。切换角色不会自动启动通信，转到服务端时会停止客户端连续监视。
 - **连接 PLC**：客户端点击“连接 PLC”后才检查真实连接，S7/FINS 验证协议握手，MC 3E 显示 TCP 连通状态。连接失败会在连接区域提示目标地址及原因，可调整超时后重试；连接检查不读写设备内存。修改连接参数会释放旧连接，也可直接执行一次读写并按需连接。
@@ -137,7 +140,7 @@ bash linux_ubuntu/scripts/test.sh
 python3 scripts/package-source.py
 ```
 
-Windows 使用 `linux_ubuntu/scripts/test.ps1`。输出位于 `linux_ubuntu/artifacts/`，综合源码包位于 `windows/artifacts/LinkLab-1.1-all-platforms-source.zip`。Qt 截图见 `docs/images/`；平台验证边界见 [测试记录](docs/testing.md)。
+Windows 使用 `linux_ubuntu/scripts/test.ps1`。输出位于 `linux_ubuntu/artifacts/`，综合源码包位于 `windows/artifacts/LinkLab-1.2-all-platforms-source.zip`。Qt 截图见 `docs/images/`；平台验证边界见 [测试记录](docs/testing.md)。
 
 Git 忽略文件仅在仓库根目录，排除两端的构建结果、`.venv`、Python 缓存、测试日志、发布包、私密配置和本地 AI 文档；保留源码、公开说明、截图及许可证。
 

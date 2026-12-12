@@ -18,13 +18,21 @@ public sealed class SerialConfigVm : Observable
     public int[] BitOptions { get; } = [5, 6, 7, 8];
     public Parity[] ParityOptions { get; } = Enum.GetValues<Parity>();
     public StopBits[] StopOptions { get; } = [StopBits.One, StopBits.Two, StopBits.OnePointFive];
-    public ObservableCollection<string> Ports { get; } = [];
+    private string[]? _ports;
+    public string[] Ports => _ports ??= ReadPorts();
     public Command RefreshCommand { get; }
-    public SerialConfigVm() { RefreshCommand = new(Refresh); Refresh(); }
-    private void Refresh()
+    public SerialConfigVm() => RefreshCommand = new(() =>
     {
-        Ports.Clear();
-        try { foreach (var p in SerialPort.GetPortNames().Order()) Ports.Add(p); } catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
+        string selected = Port;
+        _ports = ReadPorts();
+        Raise(nameof(Ports));
+        Port = selected;
+        Raise(nameof(Port));
+    });
+    private static string[] ReadPorts()
+    {
+        try { return SerialPort.GetPortNames().OrderBy(name => name.Length).ThenBy(name => name).ToArray(); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { return []; }
     }
     public SerialSettings Settings()
     {
@@ -41,6 +49,8 @@ public sealed class SenderVm : PageVm
     private readonly Func<string?> _peer;
     private CancellationTokenSource? _periodic;
     private Task? _loop;
+    private (string Payload, string Format, ChecksumKind Checksum, bool CrLf)? _cachedOptions;
+    private byte[] _cachedBytes = [];
     [Saved] public string Payload { get; set; } = "01 03 00 00 00 0A";
     [Saved] public string Format { get; set; } = "HEX";
     [Saved] public ChecksumKind Checksum { get; set; }
@@ -58,11 +68,15 @@ public sealed class SenderVm : PageVm
     }
     private byte[] Bytes()
     {
+        var options = (Payload, Format, Checksum, CrLf);
+        if (_cachedOptions == options) return _cachedBytes;
         var data = Format switch { "HEX" => ByteTools.ParseHex(Payload), "ASCII" => Encoding.ASCII.GetBytes(Payload), _ => Encoding.UTF8.GetBytes(Payload) };
         if (CrLf) data = [.. data, 13, 10];
         if (data.Length == 0) throw new ArgumentException("发送内容不能为空。");
         if (data.Length > 65507) throw new ArgumentException("单次发送最多 65507 字节。");
-        return ByteTools.AppendChecksum(data, Checksum);
+        _cachedBytes = Checksum == ChecksumKind.None ? data : ByteTools.AppendChecksum(data, Checksum);
+        _cachedOptions = options;
+        return _cachedBytes;
     }
     public async Task Send(CancellationToken ct = default)
     {
@@ -114,7 +128,12 @@ public sealed class SerialVm : PageVm
         await Close(); var t = new SerialTransport(Config.Settings());
         try
         {
-            t.Changed += () => Application.Current.Dispatcher.BeginInvoke(Changed);
+            t.Traffic += Hub.Record;
+            t.Changed += () => Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                if (ReferenceEquals(_transport, t) && !t.IsOpen) Hub.Detach(t);
+                Changed();
+            });
             await Task.Run(() => t.StartAsync()); _transport = t; Hub.Attach(t); Changed(); Hub.Notice = Status;
         }
         catch { await t.DisposeAsync(); throw; }
@@ -173,12 +192,22 @@ public sealed class NetworkVm : PageVm
     {
         if (Connected) { await Close(); return; }
         await Close();
-        if (ReplyMode == 2) _ = ByteTools.ParseHex(ReplyHex);
         var t = new NetworkTransport((NetworkMode)Mode, Host.Trim(), Int(Port, 1, 65535, "目标端口"), BindHost.Trim(), Int(BindPort, 0, 65535, "本地端口"));
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            t.Changed += () => Application.Current.Dispatcher.BeginInvoke(Changed);
+            t.Echo = ReplyMode == 1;
+            t.AutoReply = ReplyMode == 2 ? ByteTools.ParseHex(ReplyHex) : null;
+            t.Traffic += Hub.Record;
+            t.Changed += () => Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                if (ReferenceEquals(_transport, t) && !t.IsOpen)
+                {
+                    Hub.Detach(t);
+                    Hub.Notice = $"连接已断开 · {t.Name}";
+                }
+                Changed();
+            });
             await t.StartAsync(timeout.Token); _transport = t; Hub.Attach(t); ApplyReply(); Changed(); Hub.Notice = Status;
         }
         catch { await t.DisposeAsync(); throw; }

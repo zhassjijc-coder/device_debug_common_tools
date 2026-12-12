@@ -60,11 +60,12 @@ public sealed class MasterVm : PageVm
     [Saved] public string Interval { get; set; } = "1000";
     private string _type = "UInt16";
     private WordOrder _order;
-    [Saved] public string DataType { get => _type; set { Set(ref _type, value); UpdateRows(); } }
-    [Saved] public WordOrder Order { get => _order; set { Set(ref _order, value); UpdateRows(); } }
+    [Saved] public string DataType { get => _type; set { if (Set(ref _type, value)) UpdateRows(); } }
+    [Saved] public WordOrder Order { get => _order; set { if (Set(ref _order, value)) UpdateRows(); } }
     public string[] DataTypes { get; } = ["UInt16", "Int16", "UInt32", "Int32", "Float32", "HEX"];
     public WordOrder[] Orders { get; } = Enum.GetValues<WordOrder>();
-    public ObservableCollection<RegisterRow> Rows { get; } = [];
+    private ObservableCollection<RegisterRow> _rows = [];
+    public ObservableCollection<RegisterRow> Rows { get => _rows; private set => Set(ref _rows, value); }
     private ushort[] _last = [];
     private ModbusRequest? _lastRequest;
     private string _status = "填写参数后执行 · 首次请求自动连接";
@@ -83,6 +84,7 @@ public sealed class MasterVm : PageVm
         try
         {
             var request = Query.Build();
+            if (_poll is not null && request.Function > 4) throw new InvalidOperationException("请先停止轮询，再执行写入。");
             var settings = IsTcp ? null : Serial.Settings();
             string key = IsTcp ? $"TCP/{Host}/{Port}" : $"RTU/{settings}";
             int timeout = Int(Timeout, 100, 60000, "超时");
@@ -94,26 +96,39 @@ public sealed class MasterVm : PageVm
             }
             _requestStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var sw = Stopwatch.StartNew(); Status = "正在等待设备响应…";
-            _last = await _connection.ExecuteAsync(request, timeout, _requestStop.Token); _lastRequest = request; UpdateRows();
+            var values = await _connection.ExecuteAsync(request, timeout, _requestStop.Token);
+            var previous = _lastRequest?.Address == request.Address && _lastRequest.Function == request.Function ? _last : null;
+            _last = values; _lastRequest = request; UpdateRows(previous);
             Status = $"{(request.Function <= 4 ? "读取" : "写入")}成功 · {_last.Length} 个值 · {sw.ElapsedMilliseconds} ms · {DateTime.Now:HH:mm:ss}";
             Hub.Notice = Status;
         }
         catch (Exception ex) { Status = ex is OperationCanceledException ? "操作已停止" : ex.Message; throw; }
         finally { _requestStop?.Dispose(); _requestStop = null; _requestGate.Release(); }
     }
-    private void UpdateRows()
+    private void UpdateRows(ushort[]? previous = null)
     {
-        Rows.Clear(); if (_lastRequest is null) return;
+        if (_lastRequest is null || previous is not null && _last.AsSpan().SequenceEqual(previous)) return;
         bool bits = _lastRequest.Function is 1 or 2 or 5 or 15;
         int step = !bits && DataType is "UInt32" or "Int32" or "Float32" ? 2 : 1;
         int offset = _lastRequest.Function switch { 1 or 5 or 15 => 1, 2 => 10001, 4 => 30001, _ => 40001 };
-        for (int i = 0; i < _last.Length; i += step)
+        RegisterRow Render(int index)
         {
-            int address = _lastRequest.Address + i;
-            string raw = string.Join(" / ", _last.Skip(i).Take(step));
-            string hex = string.Join(" ", _last.Skip(i).Take(step).Select(v => $"{v:X4}"));
-            Rows.Add(new(address, (offset + address).ToString("D5"), raw, hex, bits ? (_last[i] != 0 ? "ON · 1" : "OFF · 0") : ByteTools.Decode(_last, i, DataType, Order)));
+            int address = _lastRequest.Address + index;
+            ushort first = _last[index];
+            bool pair = step == 2 && index + 1 < _last.Length;
+            string raw = pair ? $"{first} / {_last[index + 1]}" : first.ToString();
+            string hex = pair ? $"{first:X4} {_last[index + 1]:X4}" : first.ToString("X4");
+            return new(address, (offset + address).ToString("D5"), raw, hex, bits ? (first != 0 ? "ON · 1" : "OFF · 0") : ByteTools.Decode(_last, index, DataType, Order));
         }
+        int count = (_last.Length + step - 1) / step;
+        if (previous is null || previous.Length != _last.Length || Rows.Count != count)
+        {
+            Rows = new(Enumerable.Range(0, count).Select(row => Render(row * step)));
+            return;
+        }
+        for (int index = 0; index < _last.Length; index += step)
+            if (previous[index] != _last[index] || step == 2 && index + 1 < _last.Length && previous[index + 1] != _last[index + 1])
+                Rows[index / step] = Render(index);
     }
     private void TogglePoll()
     {
@@ -179,29 +194,33 @@ public sealed class SimulatorVm : PageVm
     public string[] Areas { get; } = ["线圈 Coils", "离散输入 Discrete Inputs", "保持寄存器 Holding Registers", "输入寄存器 Input Registers"];
     [Saved] public string Start { get; set; } = "0";
     [Saved] public string Count { get; set; } = "16";
-    public ObservableCollection<MemoryRow> Rows { get; } = [];
+    public Timeline<MemoryRow> Rows { get; } = [];
     public AsyncCommand ToggleCommand { get; }
     public Command RefreshCommand { get; }
     public Command ApplyCommand { get; }
     private DataArea _displayArea = DataArea.HoldingRegisters;
     public SimulatorVm(Hub hub) : base(hub)
     {
-        Memory.Set(DataArea.HoldingRegisters, 0, 2300); Memory.Set(DataArea.HoldingRegisters, 1, 1234); Memory.Set(DataArea.HoldingRegisters, 2, 5678);
+        Memory.WriteRange(DataArea.HoldingRegisters, 0, [2300, 1234, 5678]);
         ToggleCommand = Async(Toggle);
         RefreshCommand = new(() => { try { Refresh(); } catch (Exception ex) { Hub.Error(ex); } });
-        ApplyCommand = new(() => { try { Apply(); } catch (Exception ex) { Hub.Error(ex); } }); Refresh();
+        ApplyCommand = new(() => { try { Apply(); } catch (Exception ex) { Hub.Error(ex); } });
     }
     public void Refresh()
     {
         int start = Int(Start, 0, 65535, "起始地址"), count = Int(Count, 1, 256, "展示数量");
         if (start + count > 65536) throw new ArgumentException("地址范围超出 65535。");
-        _displayArea = (DataArea)Area; Rows.Clear();
-        for (int i = start; i < start + count; i++) { var value = Memory.Get(_displayArea, (ushort)i); Rows.Add(new() { Address = (ushort)i, Value = value.ToString(), Hex = $"0x{value:X4}" }); }
+        var values = Memory.ReadRange((DataArea)Area, (ushort)start, count);
+        _displayArea = (DataArea)Area;
+        Rows.AppendBatch(values.Select((value, i) => new MemoryRow
+            { Address = (ushort)(start + i), Value = value.ToString(), Hex = $"0x{value:X4}" }).ToList(), Rows.Count);
     }
     private void Apply()
     {
-        var values = Rows.Select(x => (x.Address, Value: Int(x.Value, 0, _displayArea is DataArea.Coils or DataArea.DiscreteInputs ? 1 : 65535, $"地址 {x.Address} 的值"))).ToArray();
-        foreach (var (address, value) in values) Memory.Set(_displayArea, address, (ushort)value);
+        if (Rows.Count == 0 || _displayArea != (DataArea)Area || Rows[0].Address != Int(Start, 0, 65535, "起始地址") || Rows.Count != Int(Count, 1, 256, "展示数量"))
+            throw new InvalidOperationException("数据区或范围已改变，请先刷新数据区再编辑。");
+        var values = Rows.Select(x => (ushort)Int(x.Value, 0, _displayArea is DataArea.Coils or DataArea.DiscreteInputs ? 1 : 65535, $"地址 {x.Address} 的值")).ToArray();
+        Memory.WriteRange(_displayArea, Rows[0].Address, values);
         Refresh(); Hub.Notice = "数据区已更新，主站现在可以读取新值";
     }
     private async Task Toggle()

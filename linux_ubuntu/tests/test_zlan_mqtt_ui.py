@@ -2,6 +2,9 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from dataclasses import replace
+import json
+from pathlib import Path
+import tempfile
 import threading
 import time
 import unittest
@@ -81,6 +84,23 @@ class PageTests(unittest.TestCase):
         pump(cancelled.is_set); pump(lambda: not page.busy)
         page.close_resources()
 
+    def test_mqtt_export_includes_pending_messages_and_freezes_filter(self):
+        page = MqttPage(Hub()); self.addCleanup(page.close_resources)
+        page.direction.setCurrentText("RX"); page.filter.setText("target")
+        page._enqueue(MqttMessage(time.time(), "RX", "target/first", b"ok", 0, False, 2))
+        page._drain()
+        page._enqueue(MqttMessage(time.time(), "TX", "target", b"ignore", 0, False, 6))
+        page._enqueue(MqttMessage(time.time(), "RX", "last", b"TARGET", 0, False, 100000))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "received.json"
+            with patch("linklab.ui.mqtt_page.QFileDialog.getSaveFileName", return_value=(str(path), "JSON (*.json)")):
+                page.export_messages()
+            page.filter.clear(); page.clear_messages()
+            pump(lambda: not page.busy)
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual([row["topic"] for row in rows], ["target/first", "last"])
+            self.assertTrue(rows[-1]["truncated"])
+
     def test_mqtt_bounded_display_filter_details_and_acks(self):
         page = MqttPage(Hub()); self.addCleanup(page.close_resources)
         page._enqueue(MqttMessage(time.time(), "TX", "demo/json", b'{"value": 42}', 1, False, 13, 99, "已入队"))
@@ -95,6 +115,13 @@ class PageTests(unittest.TestCase):
         for _ in range(7):
             page._drain()
         self.assertEqual(len(page.messages), 500); self.assertEqual(page.grid.rowCount(), 500)
+        self.assertEqual(page.dropped, 100)
+        self.assertEqual(page.messages[-1].payload, bytes([599 % 256]))
+        page._enqueue(MqttMessage(time.time(), "TX", "big", b"preview", 1, False, 100000, 99, "已入队"))
+        page._ack(99, "已确认")
+        pump(lambda: page.messages[-1].topic == "big")
+        self.assertEqual(page.messages[-1].status, "已确认")
+        self.assertEqual(page.hub.tx, 100013)
         page.close_resources(); page.close_resources()
 
 

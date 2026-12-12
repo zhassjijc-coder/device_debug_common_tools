@@ -131,10 +131,11 @@ class TcpService:
 
 class SerialTransport:
     def __init__(self, port, baudrate=9600, parity="N", stopbits=1, bytesize=8,
-                 on_data=None, on_state=None, **kwargs):
+                 on_data=None, on_state=None, on_closed=None, **kwargs):
         self.port, self.baudrate, self.parity = port, int(baudrate), parity
         self.stopbits, self.bytesize = stopbits, int(bytesize)
         self.on_data, self.on_state = on_data, on_state
+        self.on_closed = on_closed
         self._stream = None
         self._stop = threading.Event()
         self._thread = None
@@ -163,12 +164,14 @@ class SerialTransport:
         except (OSError, ValueError, AttributeError, TypeError) as exc:
             if not self._stop.is_set():
                 notify(self.on_state, f"Error: {exc}")
+                notify(self.on_closed, self, f"串口已断开：{exc}")
 
     def send(self, data: bytes, peer=None):
-        if not self._stream or self._stop.is_set():
-            raise RuntimeError("Serial port is closed")
         with self._write_lock:
-            written = self._stream.write(data)
+            stream = self._stream
+            if not stream or self._stop.is_set():
+                raise RuntimeError("Serial port is closed")
+            written = stream.write(data)
             if written != len(data):
                 raise TimeoutError("Incomplete serial write")
 
@@ -186,12 +189,14 @@ class SerialTransport:
 
 class NetworkTransport:
     def __init__(self, mode="TCP Client", host="127.0.0.1", port=9000,
-                 local_host="0.0.0.0", local_port=0, on_data=None, on_state=None, timeout=2, **kwargs):
+                 local_host="0.0.0.0", local_port=0, on_data=None, on_state=None, timeout=2, on_closed=None, **kwargs):
         if mode not in ("TCP Client", "TCP Server", "UDP"):
             raise ValueError("Mode must be TCP Client, TCP Server or UDP")
         self.mode, self.host, self.port = mode, host, int(port)
         self.local_host, self.local_port = local_host, int(local_port)
+        self.bound_host = self.local_host or "0.0.0.0"
         self.on_data, self.on_state, self.timeout = on_data, on_state, float(timeout)
+        self.on_closed = on_closed
         self.bound_port = 0
         self._stop = threading.Event()
         self._socket = None
@@ -223,12 +228,13 @@ class NetworkTransport:
                     if self.local_port or self.local_host not in ("", "0.0.0.0"):
                         stream.bind((self.local_host, self.local_port))
                     stream.connect((self.host, self.port))
+                    stream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 stream.settimeout(.2)
             except Exception:
                 stream.close()
                 raise
             self._socket = stream
-            self.bound_port = stream.getsockname()[1]
+            self.bound_host, self.bound_port = stream.getsockname()[:2]
             self._thread = threading.Thread(target=self._receive, name="LinkLab network", daemon=True)
             self._thread.start()
         notify(self.on_state, f"Started {self.mode}: {self.bound_port}")
@@ -236,7 +242,7 @@ class NetworkTransport:
 
     def _serve(self, stream, peer, stop):
         with self._lock:
-            self._peers[peer] = stream
+            self._peers[peer] = stream, threading.Lock()
         notify(self.on_state, f"Connected: {peer}")
         try:
             while not stop.is_set():
@@ -249,11 +255,14 @@ class NetworkTransport:
                 notify(self.on_data, data, peer)
         finally:
             with self._lock:
-                self._peers.pop(peer, None)
+                current = self._peers.get(peer)
+                if current and current[0] is stream:
+                    self._peers.pop(peer)
             notify(self.on_state, f"Disconnected: {peer}")
 
     def _receive(self):
         stream = self._socket
+        reason = "TCP 对端已断开连接"
         while not self._stop.is_set():
             try:
                 if self.mode == "UDP":
@@ -269,22 +278,26 @@ class NetworkTransport:
                 continue
             except OSError as exc:
                 if not self._stop.is_set():
+                    reason = f"网络连接已中断：{exc}"
                     notify(self.on_state, f"Error: {exc}")
                 break
         if not self._stop.is_set():
             notify(self.on_state, "Peer disconnected")
+            notify(self.on_closed, self, reason)
 
     def send(self, data: bytes, peer=None):
         if len(data) > 1_048_576:
             raise ValueError("Send payload exceeds 1 MiB")
+        stream = self._socket
         if self.mode == "TCP Server":
             with self._lock:
                 targets = [self._peers[peer]] if peer in self._peers else list(self._peers.values()) if peer is None else []
             if not targets:
                 raise RuntimeError("No connected client")
-            for stream in targets:
-                stream.sendall(data)
-        elif not self._socket:
+            for target, write_lock in targets:
+                with write_lock:
+                    target.sendall(data)
+        elif not stream or self._stop.is_set():
             raise RuntimeError("Transport is stopped")
         elif self.mode == "UDP":
             if len(data) > 65507:
@@ -293,10 +306,10 @@ class NetworkTransport:
             if isinstance(destination, str):
                 ip, port = destination.rsplit(":", 1)
                 destination = ip, int(port)
-            self._socket.sendto(data, destination)
+            stream.sendto(data, destination)
         else:
             with self._lock:
-                self._socket.sendall(data)
+                stream.sendall(data)
 
     def stop(self):
         self._stop.set()

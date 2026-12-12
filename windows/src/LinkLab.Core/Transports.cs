@@ -96,6 +96,7 @@ public sealed class NetworkTransport(NetworkMode mode, string host, int port, st
                 var client = new TcpClient();
                 try { await client.ConnectAsync(host, port, ct).ConfigureAwait(false); }
                 catch { client.Dispose(); throw; }
+                BoundPort = ((IPEndPoint)client.Client.LocalEndPoint!).Port;
                 IsOpen = true; Add(client);
             }
             else if (mode == NetworkMode.TcpServer)
@@ -130,7 +131,15 @@ public sealed class NetworkTransport(NetworkMode mode, string host, int port, st
     }
     private async Task AcceptLoop()
     {
-        try { while (!_stop.IsCancellationRequested) { var c = await _listener!.AcceptTcpClientAsync(_stop.Token); if (_clients.Count >= 64) c.Dispose(); else Add(c); } }
+        try
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                var client = await _listener!.AcceptTcpClientAsync(_stop.Token).ConfigureAwait(false);
+                if (_stop.IsCancellationRequested || _clients.Count >= 64) client.Dispose();
+                else Add(client);
+            }
+        }
         catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException) { if (!_stop.IsCancellationRequested) Emit("ERR", [], note: ex.Message); }
     }
     private async Task ReadLoop(string id, Peer item)
@@ -141,14 +150,14 @@ public sealed class NetworkTransport(NetworkMode mode, string host, int port, st
             var stream = item.Client.GetStream();
             while (!_stop.IsCancellationRequested)
             {
-                int n = await stream.ReadAsync(buffer, _stop.Token); if (n == 0) break;
+                int n = await stream.ReadAsync(buffer, _stop.Token).ConfigureAwait(false); if (n == 0) break;
                 var bytes = buffer[..n]; Emit("RX", bytes, id, "TCP 字节流片段");
                 var reply = Echo ? bytes : AutoReply;
-                if (reply is { Length: > 0 }) await SendAsync(reply, id, _stop.Token);
+                if (reply is { Length: > 0 }) await SendToPeer(id, item, reply, _stop.Token).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { if (!_stop.IsCancellationRequested) Emit("ERR", [], id, ex.Message); }
-        finally { _clients.TryRemove(id, out _); item.Client.Dispose(); if (mode == NetworkMode.TcpClient) IsOpen = false; State(); }
+        finally { _clients.TryRemove(new KeyValuePair<string, Peer>(id, item)); item.Client.Dispose(); if (mode == NetworkMode.TcpClient) IsOpen = false; State(); }
     }
     private async Task UdpLoop()
     {
@@ -156,7 +165,7 @@ public sealed class NetworkTransport(NetworkMode mode, string host, int port, st
         {
             while (!_stop.IsCancellationRequested)
             {
-                var msg = await _udp!.ReceiveAsync(_stop.Token); Emit("RX", msg.Buffer, msg.RemoteEndPoint.ToString());
+                var msg = await _udp!.ReceiveAsync(_stop.Token).ConfigureAwait(false); Emit("RX", msg.Buffer, msg.RemoteEndPoint.ToString());
                 var reply = Echo ? msg.Buffer : AutoReply;
                 if (reply is { Length: > 0 }) { await _udp.SendAsync(reply, msg.RemoteEndPoint, _stop.Token); Emit("TX", reply, msg.RemoteEndPoint.ToString(), "自动回复"); }
             }
@@ -172,14 +181,21 @@ public sealed class NetworkTransport(NetworkMode mode, string host, int port, st
             if (data.Length > 65507) throw new ArgumentException("UDP 数据报最多 65507 字节。");
             await _udp!.SendAsync(data, _remote, ct); Emit("TX", data, _remote!.ToString()); return;
         }
-        var targets = string.IsNullOrWhiteSpace(peer) || peer == "全部客户端" ? _clients.ToArray() : _clients.Where(x => x.Key == peer).ToArray();
-        if (targets.Length == 0) throw new IOException("没有可发送的客户端。");
-        foreach (var entry in targets)
+        if (!string.IsNullOrWhiteSpace(peer) && peer != "全部客户端")
         {
-            await entry.Value.SendLock.WaitAsync(ct);
-            try { await entry.Value.Client.GetStream().WriteAsync(data, ct); Emit("TX", data, entry.Key); }
-            finally { entry.Value.SendLock.Release(); }
+            if (!_clients.TryGetValue(peer, out var target)) throw new IOException("所选客户端已断开。");
+            await SendToPeer(peer, target, data, ct).ConfigureAwait(false);
+            return;
         }
+        var targets = _clients.ToArray();
+        if (targets.Length == 0) throw new IOException("没有可发送的客户端。");
+        foreach (var entry in targets) await SendToPeer(entry.Key, entry.Value, data, ct).ConfigureAwait(false);
+    }
+    private async Task SendToPeer(string id, Peer peer, byte[] data, CancellationToken ct)
+    {
+        await peer.SendLock.WaitAsync(ct).ConfigureAwait(false);
+        try { await peer.Client.GetStream().WriteAsync(data, ct).ConfigureAwait(false); Emit("TX", data, id); }
+        finally { peer.SendLock.Release(); }
     }
     public override async ValueTask DisposeAsync()
     {

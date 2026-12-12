@@ -24,6 +24,14 @@ ModbusRequest Read(byte fc = 3, ushort addr = 0, ushort quantity = 10) => new(1,
 await Test("CRC16-Modbus canonical check vector", () => Sync(() => Equal((ushort)0x4B37, ByteTools.Crc16(Encoding.ASCII.GetBytes("123456789")))));
 await Test("CRC32 canonical check vector", () => Sync(() => Equal(0xCBF43926u, ByteTools.Crc32(Encoding.ASCII.GetBytes("123456789")))));
 await Test("HEX input formats and round trip", () => Sync(() => Bytes([1, 3, 0, 255], ByteTools.ParseHex("0x01,03-00:FF"))));
+await Test("Large HEX, UTF-8 control characters and checksum byte order", () => Sync(() =>
+{
+    var data = Enumerable.Range(0, 65536).Select(i => (byte)i).ToArray();
+    Equal("", ByteTools.Hex([]));
+    Bytes(data, ByteTools.ParseHex(ByteTools.Hex(data)));
+    Equal("设备·\r\n\t�", ByteTools.Printable([.. "设备\0\r\n\t"u8, 255]));
+    Bytes([0x26, 0x39, 0xF4, 0xCB], ByteTools.AppendChecksum("123456789"u8.ToArray(), ChecksumKind.Crc32)[^4..]);
+}));
 await Test("Malformed HEX rejected", () => Sync(() => { Throws<FormatException>(() => ByteTools.ParseHex("12Q3")); Throws<FormatException>(() => ByteTools.ParseHex("123")); }));
 await Test("Checksum append order and invalid CRC", () => Sync(() => { var b = Read().Rtu(); Equal("01 03 00 00 00 0A C5 CD", ByteTools.Hex(b)); Check(ByteTools.ValidRtu(b)); b[^1] ^= 1; Check(!ByteTools.ValidRtu(b)); }));
 await Test("SUM XOR LRC overflow", () => Sync(() => { Equal((byte)0xFE, ByteTools.AppendChecksum([255, 255], ChecksumKind.Sum8)[^1]); Equal((byte)0, ByteTools.AppendChecksum([255, 255], ChecksumKind.Xor8)[^1]); Equal((byte)2, ByteTools.AppendChecksum([255, 255], ChecksumKind.Lrc)[^1]); }));
@@ -39,6 +47,17 @@ await Test("Simulator single coil and register writes", () => Sync(() => { var m
 await Test("Simulator malformed writes leave memory unchanged", () => Sync(() => { var m = new ModbusMemory(); m.Set(DataArea.HoldingRegisters, 0, 99); Bytes([0x90, 3], m.Process([16, 0, 0, 0, 2, 4, 0, 1])); Equal((ushort)99, m.Get(DataArea.HoldingRegisters, 0)); Bytes([0x85, 3], m.Process([5, 0, 0, 0, 1])); Bytes([0x83, 2], m.Process([3, 255, 255, 0, 2])); Bytes([0xFF, 1], m.Process([127])); }));
 await Test("Frame description and invalid MBAP", () => Sync(() => { Check(ModbusProtocol.Describe(Read().Rtu(), false).Contains("通过")); Check(ModbusProtocol.Describe(Read().Tcp(34), true).Contains("34")); Throws<FormatException>(() => ModbusProtocol.Describe([0, 1, 1, 0, 0, 2, 1, 3], true)); }));
 
+await Test("Simulator range edits validate the entire batch before notifying readers", () => Sync(() =>
+{
+    var memory = new ModbusMemory();
+    int notifications = 0;
+    memory.Changed += () => notifications++;
+    memory.WriteRange(DataArea.Coils, 65534, [1, 0]);
+    Throws<ArgumentException>(() => memory.WriteRange(DataArea.Coils, 65534, [0, 2]));
+    Throws<ArgumentOutOfRangeException>(() => memory.WriteRange(DataArea.Coils, 65535, [0, 1]));
+    Equal(1, notifications);
+    Check(memory.ReadRange(DataArea.Coils, 65534, 2).SequenceEqual(new ushort[] { 1, 0 }));
+}));
 await Test("TCP master / simulator all eight functions over sockets", async () =>
 {
     var m = new ModbusMemory(); m.Set(DataArea.InputRegisters, 7, 2468); m.Set(DataArea.DiscreteInputs, 7, 1);

@@ -50,7 +50,7 @@ public sealed class PlcConnection(PlcOptions options) : IAsyncDisposable
             await ConnectCore(timeout.Token);
             var frame = PlcWire.Request(request, options, ++_sequence, _clientNode, _serverNode);
             if (options.Protocol == PlcProtocol.SiemensS7 && (frame.Length - 7 > _pdu || 18 + request.ByteCount > _pdu)) throw new ArgumentException($"请求超过设备协商的 PDU {_pdu} 字节，请减少数量。");
-            var response = await Exchange(frame, timeout.Token);
+            var response = await Exchange(frame, timeout.Token).ConfigureAwait(false);
             return PlcWire.ParseResponse(request, frame, response);
         }
         catch (Exception ex) when (timeout.IsCancellationRequested) { if (entered) Close(); throw Cancellation(ex, ct, timeoutMs, connecting: false); }
@@ -102,9 +102,10 @@ public sealed class PlcConnection(PlcOptions options) : IAsyncDisposable
     private async Task<byte[]> Exchange(byte[] f, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var stream = (_client ?? throw new OperationCanceledException("PLC 连接已关闭。", ct)).GetStream(); await stream.WriteAsync(f, ct);
+        var stream = (_client ?? throw new OperationCanceledException("PLC 连接已关闭。", ct)).GetStream();
+        await stream.WriteAsync(f, ct).ConfigureAwait(false);
         Traffic?.Invoke(new(DateTimeOffset.Now, $"PLC {options.Protocol}", "TX", f, $"{options.Host}:{options.Port}"));
-        var reply = await PlcWire.ReadFrame(stream, options.Protocol, ct);
+        var reply = await PlcWire.ReadFrame(stream, options.Protocol, ct).ConfigureAwait(false);
         Traffic?.Invoke(new(DateTimeOffset.Now, $"PLC {options.Protocol}", "RX", reply, $"{options.Host}:{options.Port}")); return reply;
     }
     private void Close() { Volatile.Write(ref _connected, false); Interlocked.Exchange(ref _client, null)?.Dispose(); }

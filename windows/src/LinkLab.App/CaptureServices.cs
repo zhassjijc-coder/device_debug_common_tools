@@ -39,7 +39,14 @@ public static class DesktopCapture
         int bottom = Math.Clamp((int)Math.Ceiling(selection.Bottom * bitmap.PixelHeight / displayHeight), top + 1, bitmap.PixelHeight);
         return new(left, top, right - left, bottom - top);
     }
-    public static BitmapSource Crop(BitmapSource image, Int32Rect rect) { var crop = new CroppedBitmap(image, rect); crop.Freeze(); return crop; }
+    public static BitmapSource Crop(BitmapSource image, Int32Rect rect)
+    {
+        if (image.IsFrozen && rect == new Int32Rect(0, 0, image.PixelWidth, image.PixelHeight)) return image;
+        // A CroppedBitmap alone retains its source (the entire desktop) for every pin.
+        var crop = new WriteableBitmap(new CroppedBitmap(image, rect));
+        crop.Freeze();
+        return crop;
+    }
     public static byte[] Png(BitmapSource image) { var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image)); using var stream = new MemoryStream(); encoder.Save(stream); return stream.ToArray(); }
     internal static uint ClipboardSequence => GetClipboardSequenceNumber();
     public static void Position(Window window, DesktopFrame frame) { nint handle = new WindowInteropHelper(window).Handle; if (!SetWindowPos(handle, new nint(-1), frame.Left, frame.Top, frame.Width, frame.Height, 0x0040)) throw new Win32Exception(); }

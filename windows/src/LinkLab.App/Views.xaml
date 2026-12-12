@@ -102,7 +102,7 @@
       <StackPanel>
         <DockPanel Margin="18,15,18,10">
           <TextBlock Text="收发记录" FontWeight="SemiBold" />
-          <TextBlock Text="全局实时记录 · 最近 2000 条 · 详细筛选请前往监视与工具" HorizontalAlignment="Right" FontSize="11" Foreground="{DynamicResource Muted}" />
+          <TextBlock Text="最近 2,000 条或 16 MiB · 详情与导出见监视与工具" HorizontalAlignment="Right" FontSize="11" Foreground="{DynamicResource Muted}" />
         </DockPanel>
         <DataGrid ItemsSource="{Binding Logs}" IsReadOnly="True" Height="184" local:AutoScroll.Enabled="True">
           <DataGrid.Columns>
@@ -119,8 +119,8 @@
             <DataGridTemplateColumn Header="HEX / 状态" Width="*">
               <DataGridTemplateColumn.CellTemplate>
                 <DataTemplate>
-                  <TextBlock FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTip="{Binding Hex}">
-                    <Run Text="{Binding Hex, Mode=OneWay}" />
+                  <TextBlock FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTip="{Binding HexPreview}">
+                    <Run Text="{Binding HexPreview, Mode=OneWay}" />
                     <Run Text="  " />
                     <Run Text="{Binding Note, Mode=OneWay}" />
                   </TextBlock>
@@ -448,7 +448,7 @@
             <WrapPanel>
               <StackPanel Width="300" Margin="0,0,14,14">
                 <TextBlock Text="搜索 HEX / 文本 / 模块 / 对端" Style="{StaticResource Caption}" />
-                <TextBox Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBox Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged, Delay=180}" />
               </StackPanel>
               <StackPanel Width="100" Margin="0,0,14,14">
                 <TextBlock Text="方向" Style="{StaticResource Caption}" />
@@ -481,13 +481,13 @@
                 <DataGridTemplateColumn Header="数据 / 备注" Width="*">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate>
-                      <TextBlock TextTrimming="CharacterEllipsis" FontFamily="Consolas" ToolTip="{Binding Hex}">
+                      <TextBlock TextTrimming="CharacterEllipsis" FontFamily="Consolas" ToolTip="{Binding HexPreview}">
                         <TextBlock.Style>
                           <Style TargetType="TextBlock">
-                            <Setter Property="Text" Value="{Binding Hex}" />
+                            <Setter Property="Text" Value="{Binding HexPreview}" />
                             <Style.Triggers>
                               <DataTrigger Binding="{Binding DataContext.Display, RelativeSource={RelativeSource AncestorType=DataGrid}}" Value="文本">
-                                <Setter Property="Text" Value="{Binding Text}" />
+                                <Setter Property="Text" Value="{Binding TextPreview}" />
                               </DataTrigger>
                               <DataTrigger Binding="{Binding Direction}" Value="ERR">
                                 <Setter Property="Text" Value="{Binding Note}" />
@@ -502,7 +502,7 @@
               </DataGrid.Columns>
             </DataGrid>
             <DockPanel Margin="0,12,0,0">
-              <TextBlock Text="仅保留最近 2000 条；暂停只停止自动滚动，通信和记录继续。" Foreground="{DynamicResource Muted}" FontSize="11" />
+              <TextBlock Text="最多保留 2,000 条或 16 MiB 原始数据；选中查看完整内容，暂停只停止滚动。" Foreground="{DynamicResource Muted}" FontSize="11" />
               <TextBlock Text="{Binding Hub.DroppedText}" HorizontalAlignment="Right" Foreground="{DynamicResource Muted}" FontSize="11" />
             </DockPanel>
           </StackPanel>

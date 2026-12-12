@@ -39,16 +39,16 @@ internal static class NavigationScrollSmoke
             Check(!App.Descendants<TextBlock>(window).Any(block => block.Text.Contains("支持卓岚 ZLAN 设备")), "Removed network description remained visible");
             vm.Navigate("serial"); await Layout(window);
             Check(!vm.IsSettingsSelected && ReferenceEquals(list.SelectedItem, vm.SelectedNav), "Visible module selection did not recover");
-            Check(vm.VersionLabel == "设备联调工具  /  1.1", "Unexpected application version");
+            Check(vm.VersionLabel == "设备联调工具  /  1.2", "Unexpected application version");
             window.Width = width; window.Height = height; vm.Navigate("home"); await Layout(window);
-            File.WriteAllText(Path.Combine(output, "navigation-scroll-result.txt"), $"PASS: virtual serial hidden from sidebar and home; legacy route falls back to home; home shows {vm.ToolCount} tools including network configuration; visible module selection and pinned settings work at minimum window size; version remains 1.1.\n");
+            File.WriteAllText(Path.Combine(output, "navigation-scroll-result.txt"), $"PASS: virtual serial hidden from sidebar and home; legacy route falls back to home; home shows {vm.ToolCount} tools including network configuration; visible module selection and pinned settings work at minimum window size; version remains 1.2.\n");
             return;
         }
         vm.Navigate("virtualserial"); await Layout(window);
         while (!vm.VirtualSerial.RefreshCommand.CanExecute(null)) await Task.Delay(10);
         await Layout(window);
         Check(!vm.IsSettingsSelected && ReferenceEquals(list.SelectedItem, vm.SelectedNav), "Module selection did not recover");
-        Check(vm.VersionLabel == "设备联调工具  /  1.1", "Unexpected application version");
+        Check(vm.VersionLabel == "设备联调工具  /  1.2", "Unexpected application version");
 
         var page = App.Descendants<ScrollViewer>(window).Single(x => ScrollChain.GetEnabled(x));
         var grid = App.Descendants<DataGrid>(page).Single();
@@ -124,7 +124,7 @@ internal static class NavigationScrollSmoke
         vm.VirtualSerial.Selected = originalSelection;
         await App.Capture(window, Path.Combine(output, "virtual-serial-scroll-compact.png"));
         window.Width = width; window.Height = height; vm.Navigate("home"); await Layout(window);
-        File.WriteAllText(Path.Combine(output, "navigation-scroll-result.txt"), "PASS: automatic port detection on navigation; noneditable dropdowns, initial selections, live mutual exclusion and virtualized popup; pinned settings at minimum window size; selection switching; version 1.1; empty table wheel; populated table and long log native scroll / edge chaining; scrollbar thumb drag without bounce.\n");
+        File.WriteAllText(Path.Combine(output, "navigation-scroll-result.txt"), "PASS: automatic port detection on navigation; noneditable dropdowns, initial selections, live mutual exclusion and virtualized popup; pinned settings at minimum window size; selection switching; version 1.2; empty table wheel; populated table and long log native scroll / edge chaining; scrollbar thumb drag without bounce.\n");
     }
     private static void Check(bool condition, string message) { if (!condition) throw new IOException(message); }
     private static async Task Layout(Window window) { await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); window.UpdateLayout(); }
