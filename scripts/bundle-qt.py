@@ -44,7 +44,7 @@ def main():
         command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
                    "--name", "LinkLabQt", "--distpath", str(work / "dist"), "--workpath", str(work / "build"),
                    "--specpath", str(work), "--paths", str(project / "src"),
-                   "--collect-submodules", "linklab", "--hidden-import", "PySide6.QtSvg",
+                   "--collect-all", "asyncua", "--collect-submodules", "linklab", "--hidden-import", "PySide6.QtSvg",
                    "--add-data", f"{project / 'src/linklab/assets'}:linklab/assets"]
         if target == "windows":
             command += ["--icon", str(root / "windows/src/LinkLab.App/Assets/LinkLab.ico")]

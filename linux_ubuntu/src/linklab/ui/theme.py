@@ -76,11 +76,11 @@ def stylesheet(dark=False):
     QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image:url("{up}"); width:12px; height:12px; }}
     QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image:url("{down}"); width:12px; height:12px; }}
     QComboBox QAbstractItemView {{ background:{surface}; color:{ink}; border:1px solid {border}; border-radius:9px; padding:5px; selection-background-color:{selected}; selection-color:{selected_ink}; outline:0; }}
-    QTableWidget {{ background:{surface}; alternate-background-color:{alternate}; border:1px solid {border}; border-radius:11px; selection-background-color:{selected}; selection-color:{ink}; outline:0; font-size:13px; }}
-    QTableWidget:focus {{ border-color:#b0bfeb; }}
-    QTableWidget::item {{ padding:0 12px; border:0; border-bottom:1px solid {row_line}; }}
-    QTableWidget::item:hover {{ background:{hover}; }}
-    QTableWidget::item:selected {{ background:{selected}; color:{ink}; }}
+    QTableView {{ background:{surface}; alternate-background-color:{alternate}; border:1px solid {border}; border-radius:11px; selection-background-color:{selected}; selection-color:{ink}; outline:0; font-size:13px; }}
+    QTableView:focus {{ border-color:#b0bfeb; }}
+    QTableView::item {{ padding:0 12px; border:0; border-bottom:1px solid {row_line}; }}
+    QTableView::item:hover {{ background:{hover}; }}
+    QTableView::item:selected {{ background:{selected}; color:{ink}; }}
     QHeaderView {{ background:{header_bg}; }}
     QHeaderView::section {{ background:{header_bg}; color:{muted}; font-size:12px; font-weight:600; padding:0 12px; border:0; border-bottom:1px solid {border}; }}
     QHeaderView::section:first {{ border-top-left-radius:10px; }}

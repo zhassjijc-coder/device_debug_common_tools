@@ -4,6 +4,7 @@
     <ResourceDictionary Source="Views.xaml" />
     <ResourceDictionary Source="PlcViews.xaml" />
     <ResourceDictionary Source="MqttViews.xaml" />
+    <ResourceDictionary Source="OpcViews.xaml" />
     <ResourceDictionary Source="NetworkConfigViews.xaml" />
     <ResourceDictionary Source="QuickViews.xaml" />
     <ResourceDictionary Source="VirtualSerialViews.xaml" />

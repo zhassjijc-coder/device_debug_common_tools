@@ -9,7 +9,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, QRect, QRectF, Signal, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRect, QRectF, Signal, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QKeyEvent, QMouseEvent, QPainter
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -71,6 +72,42 @@ class CaptureTests(unittest.TestCase):
         overlay.selection = QRectF(10.25, 8.5, 100.5, 60.25)
         overlay._update_ui()
         return overlay
+
+    def test_enter_adds_line_ctrl_enter_commits_label(self):
+        overlay = self.overlay()
+        overlay.begin_text(QPointF(2, 2))
+        editor = overlay._editor
+        QTest.keyClicks(editor, "A")
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        self.assertIs(overlay._editor, editor)
+        QTest.keyClicks(editor, "B")
+        QTest.keyClick(editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        self.assertIsNone(overlay._editor)
+        self.assertEqual(overlay.marks[0].text, "A\nB")
+        self.assertTrue(overlay.isVisible())
+
+    def test_draw_mask_zoom_undo_and_ocr(self):
+        overlay = self.overlay()
+        left = Qt.MouseButton.LeftButton
+        for key, y in [(Qt.Key.Key_P, 20), (Qt.Key.Key_M, 51)]:
+            QTest.keyClick(overlay, key)
+            QTest.mousePress(overlay, left, pos=QPoint(20, y))
+            QTest.mouseMove(overlay, QPoint(50, y))
+            overlay.finish("copy")
+            self.assertTrue(overlay.isVisible())
+            QTest.mouseRelease(overlay, left, pos=QPoint(90, y))
+        self.assertEqual([m.kind for m in overlay.marks], ["pen", "mask"])
+        annotated, ocr = overlay._selection_images(True)
+        self.assertEqual(annotated.pixelColor(80, 24).name(), overlay.color)
+        self.assertEqual(ocr.pixelColor(80, 24).name(), "#ffffff")
+        for img in (annotated, ocr):
+            self.assertEqual(img.pixelColor(80, 86).name(), overlay.mask_color)
+        overlay.set_zoom(2)
+        self.assertEqual(overlay.selected_image(), annotated)
+        overlay.undo()
+        self.assertEqual(overlay.selected_image().pixelColor(80, 86).name(), "#ffffff")
+        overlay.undo()
+        self.assertEqual(overlay.marks, [])
 
     def test_fractional_dpi_crop_mark_pixels_and_zoom_independence(self):
         overlay = self.overlay()

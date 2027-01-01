@@ -12,10 +12,11 @@ The application uses Windows system fonts; font files are not redistributed. Int
 
 The system tray uses the Windows Forms NotifyIcon component from Microsoft's .NET Windows Desktop runtime (MIT): https://github.com/dotnet/winforms . The main application UI remains WPF.
 
-## PLC, MQTT and OCR dependencies
+## PLC, MQTT, OPC UA and OCR dependencies
 
 | Component | Version / source | License / attribution |
 |---|---|---|
+| Workstation.UaClient | [NuGet 3.2.3](https://www.nuget.org/packages/Workstation.UaClient/3.2.3) | MIT, Copyright (c) 2023 Converter Systems LLC, [license](licenses/Workstation.UaClient-LICENSE.txt) |
 | IoTClient | NuGet 1.0.48; https://github.com/zhaopeiym/IoTClient | MIT, Copyright (c) 2019 农码一生 |
 | MQTTnet | NuGet 5.2.0.1603; https://github.com/dotnet/MQTTnet | MIT, .NET Foundation and Contributors |
 | MQTTnet.Server | NuGet 5.2.0.1603 (tests only, not an app dependency) | MIT, .NET Foundation and Contributors |

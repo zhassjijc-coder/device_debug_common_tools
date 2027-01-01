@@ -15,6 +15,7 @@ from .communication_pages import SerialPage, NetworkPage
 from .industrial_pages import MasterPage, SimulatorPage, PlcPage
 from .tools_pages import WorkbenchPage, MonitorPage
 from .mqtt_page import MqttPage
+from .opc_page import OpcPage
 from .netconfig_page import NetConfigPage
 from .settings_page import SettingsPage
 from ..services.hub import Hub
@@ -32,6 +33,7 @@ MODULES = [
     ("monitor", "监视与工具", "时间线、协议解析与数值转换", "#1583a2", "wave"),
     ("plc", "PLC 调试", "西门子、三菱、欧姆龙读写与模拟", "#648d36", "chip"),
     ("mqtt", "MQTT 调试", "连接 Broker，发布与订阅消息", "#9556d5", "bow"),
+    ("opc", "OPC UA 调试", "浏览服务器，批量读取点位快照", "#008981", "tree"),
     ("settings", "系统配置", "后台启动、截图、贴图与离线 OCR", "#b96920", "sliders"),
 ]
 
@@ -62,6 +64,13 @@ def graphic(shape, color, size=80):
             painter.drawEllipse((100-diameter)//2, (100-diameter)//2, diameter, diameter)
         painter.drawLine(6, 50, 94, 50)
         painter.drawLine(50, 6, 50, 94)
+    elif shape == "tree":
+        painter.drawRoundedRect(39, 7, 22, 22, 4, 4)
+        painter.drawLine(50, 29, 50, 50)
+        painter.drawLine(16, 50, 84, 50)
+        for x in (16, 50, 84):
+            painter.drawLine(x, 50, x, 70)
+            painter.drawRoundedRect(x-10, 70, 20, 20, 4, 4)
     elif shape == "sliders":
         for x, y in ((20, 30), (50, 65), (80, 45)):
             painter.drawLine(x, 8, x, y)
@@ -86,7 +95,7 @@ def graphic(shape, color, size=80):
 class HomePage(Page):
     def __init__(self, hub, navigate, parent=None):
         super().__init__(hub, parent)
-        keys = ["plc", "mqtt", "settings", "serial", "network", "netconfig", "master", "simulator", "workbench", "monitor"]
+        keys = ["plc", "mqtt", "opc", "settings", "serial", "network", "netconfig", "master", "simulator", "workbench", "monitor"]
         card = self.card("让设备调试，清晰有序。", "连接、收发、模拟与分析，从一个工作台开始。本地设备 · 本地数据")
         card.addWidget(QLabel(f"{len(keys)} 个常用调试模块"))
         grid = QGridLayout()
@@ -128,7 +137,7 @@ class _Pages(dict):
     factories = {
         "serial": SerialPage, "network": NetworkPage, "netconfig": NetConfigPage,
         "master": MasterPage, "simulator": SimulatorPage, "workbench": WorkbenchPage,
-        "monitor": MonitorPage, "plc": PlcPage, "mqtt": MqttPage,
+        "monitor": MonitorPage, "plc": PlcPage, "mqtt": MqttPage, "opc": OpcPage,
     }
 
     def __init__(self, window):
@@ -311,6 +320,7 @@ class MainWindow(QMainWindow):
                   "master": ["mode", "host", "port", "serial", "baud", "unit", "parity", "stopbits", "function", "address", "count", "values", "interval", "type", "order"],
                   "simulator": ["mode", "host", "port", "serial", "baud", "unit", "parity", "stopbits"],
                   "plc": ["protocol", "role", "host", "port", "timeout", "rack", "slot", "address", "type", "count", "order", "interval", "listen_host", "listen_port"],
+                  "opc": ["host", "port", "path"],
                   "mqtt": ["transport", "protocol", "host", "port", "client_id", "username", "keepalive", "timeout", "session_expiry", "ca_file", "cert_file", "key_file", "will_topic", "will_payload", "will_qos", "reconnect", "clean_session", "will_retain", "publish_topic", "publish_format", "publish_qos", "retain"],
                   "netconfig": ["target", "timeout"],
                   "workbench": ["mode", "function", "unit", "address", "count", "transaction", "values", "custom", "checksum"]}
@@ -390,6 +400,8 @@ class MainWindow(QMainWindow):
                 self.pages[key].poll.setChecked(False)
         if "netconfig" in self.pages:
             self.pages["netconfig"].cancel_discovery()
+        if "opc" in self.pages:
+            self.pages["opc"].cancel_scan()
         self.save_state()
         self._finish_close()
 

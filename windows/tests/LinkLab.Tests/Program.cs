@@ -5,6 +5,13 @@ using System.Threading.Channels;
 using LinkLab.Core;
 
 if (args.Length == 2 && args[0] == "--broker") { await MqttTests.RunBroker(int.Parse(args[1])); return 0; }
+if (args.Length == 2 && args[0] == "--opc-loopback")
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+    var snapshot = await OpcUaReader.ReadAsync("127.0.0.1", int.Parse(args[1]), "", timeout.Token);
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(snapshot));
+    return 0;
+}
 
 int passed = 0, failed = 0;
 async Task Test(string name, Func<Task> action)
@@ -20,6 +27,16 @@ void Throws<T>(Action a) where T : Exception { try { a(); } catch (T) { return; 
 async Task ThrowsAsync<T>(Func<Task> a) where T : Exception { try { await a(); } catch (T) { return; } throw new Exception($"Expected {typeof(T).Name}"); }
 Task Sync(Action a) { a(); return Task.CompletedTask; }
 ModbusRequest Read(byte fc = 3, ushort addr = 0, ushort quantity = 10) => new(1, fc, addr, quantity, []);
+
+await Test("OPC UA endpoint and cancellation", async () =>
+{
+    Equal("opc.tcp://127.0.0.1:4840/", OpcUaReader.Endpoint("127.0.0.1", 4840, ""));
+    Equal("opc.tcp://[::1]:5555/UA/Plant", OpcUaReader.Endpoint("::1", 5555, "/UA/Plant"));
+    Throws<ArgumentException>(() => OpcUaReader.Endpoint("127.0.0.1@bad", 4840, ""));
+    Throws<ArgumentException>(() => OpcUaReader.Endpoint("127.1", 4840, ""));
+    Throws<ArgumentException>(() => OpcUaReader.Endpoint("127.0.0.1", 0, ""));
+    await ThrowsAsync<OperationCanceledException>(() => OpcUaReader.ReadAsync("127.0.0.1", 4840, "", new CancellationToken(true)));
+});
 
 await Test("CRC16-Modbus canonical check vector", () => Sync(() => Equal((ushort)0x4B37, ByteTools.Crc16(Encoding.ASCII.GetBytes("123456789")))));
 await Test("CRC32 canonical check vector", () => Sync(() => Equal(0xCBF43926u, ByteTools.Crc32(Encoding.ASCII.GetBytes("123456789")))));

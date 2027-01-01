@@ -13,6 +13,7 @@ public sealed class HomeVm(ShellViewModel shell)
     [
         new("plc", "07", "PLC LAB", "PLC 调试", "西门子、三菱、欧姆龙，读写与服务器模拟。", "PlcAccent", "M 20 20 L 80 20 L 80 80 L 20 80 Z M 33 33 L 67 33 L 67 67 L 33 67 Z M 30 0 L 30 20 M 50 0 L 50 20 M 70 0 L 70 20 M 30 80 L 30 100 M 50 80 L 50 100 M 70 80 L 70 100 M 0 30 L 20 30 M 0 50 L 20 50 M 0 70 L 20 70 M 80 30 L 100 30 M 80 50 L 100 50 M 80 70 L 100 70"),
         new("mqtt", "08", "MESSAGING", "MQTT 调试", "发布、订阅与消息时间线，让设备开始对话。", "MqttAccent", "M 10 50 L 50 15 L 90 50 L 50 85 Z M 10 50 L 90 50 M 50 15 L 50 85 M 0 40 L 10 50 L 0 60 M 100 40 L 90 50 L 100 60"),
+        new("opc", "12", "OPC UA", "OPC UA 调试", "浏览服务器，批量读取点位并导出快照。", "SerialAccent", "M 40 8 H 60 V 28 H 40 Z M 50 28 V 70 M 16 70 V 50 H 84 V 70 M 6 70 H 26 V 90 H 6 Z M 40 70 H 60 V 90 H 40 Z M 74 70 H 94 V 90 H 74 Z"),
         new("quick", "09", "SYSTEM SETTINGS", "系统配置", "开机自启动、后台驻留与截图 OCR 设置。", "QuickAccent", "M 15 0 L 15 20 M 15 40 L 15 100 M 5 20 L 25 20 L 25 40 L 5 40 Z M 50 0 L 50 60 M 50 80 L 50 100 M 40 60 L 60 60 L 60 80 L 40 80 Z M 85 0 L 85 35 M 85 55 L 85 100 M 75 35 L 95 35 L 95 55 L 75 55 Z"),
         new("serial", "01", "SERIAL", "串口 / RS485", "从 COM 端口开始，收发、校验、定时发送。", "SerialAccent", "M 50 2 L 94 26 L 94 76 L 50 100 L 6 76 L 6 26 Z M 50 25 L 73 38 L 73 63 L 50 76 L 27 63 L 27 38 Z M 50 2 L 50 25 M 94 26 L 73 38 M 94 76 L 73 63"),
         new("network", "02", "NETWORK", "TCP / UDP", "连接设备，或成为一台可交互的服务器。", "NetworkAccent", "M 50 0 A 50 50 0 1 1 49.9 0 M 50 20 A 30 30 0 1 1 49.9 20 M 50 40 A 10 10 0 1 1 49.9 40 M 0 50 L 100 50 M 50 0 L 50 100"),
@@ -50,6 +51,7 @@ public sealed class ShellViewModel : Observable
     public MonitorVm Monitor { get; }
     public PlcVm Plc { get; }
     public MqttVm Mqtt { get; }
+    public OpcVm Opc { get; }
     public QuickVm Quick { get; }
     public SystemSettingsVm SystemSettings { get; }
     private VirtualSerialVm? _virtualSerial;
@@ -67,6 +69,7 @@ public sealed class ShellViewModel : Observable
         new("monitor", "≋", "监视与工具", "记录、解析与检查通信细节", "InspectAccent", "06"),
         new("plc", "▣", "PLC 调试", "西门子、三菱、欧姆龙的读写与模拟", "PlcAccent", "07"),
         new("mqtt", "⋈", "MQTT 调试", "连接 Broker，发布与订阅消息", "MqttAccent", "08"),
+        new("opc", "⑂", "OPC UA 调试", "浏览服务器，批量读取点位快照", "SerialAccent", "12"),
         new("virtualserial", "⇄", "虚拟串口", "COM 端口配对与 RTU 本机联调", "VirtualAccent", "10"),
         new("quick", "⚙", "系统配置", "开机自启动、后台驻留与截图偏好", "QuickAccent", "09")
     ];
@@ -77,10 +80,10 @@ public sealed class ShellViewModel : Observable
     public int ToolCount => Navigation.Count - 1;
     public NavigationItem? SelectedModule { get => IsSettingsSelected ? null : SelectedNav; set { if (value is not null) SelectedNav = value; } }
     public bool IsSettingsSelected => SelectedNav.Key == "quick";
-    public string VersionLabel => "设备联调工具  /  " + (typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.2");
+    public string VersionLabel => "设备联调工具  /  " + (typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "1.3");
     private NavigationItem _selected = null!;
     public NavigationItem SelectedNav { get => _selected; set { if (value is not null && Set(ref _selected, value)) { Raise(nameof(CurrentPage)); Raise(nameof(CurrentTitle)); Raise(nameof(CurrentSubtitle)); Raise(nameof(IsSettingsSelected)); Raise(nameof(SelectedModule)); if (value.Key == "virtualserial") VirtualSerial.RefreshCommand.Execute(null); } } }
-    public object CurrentPage => SelectedNav.Key switch { "serial" => Serial, "network" => Network, "netconfig" => NetworkConfig, "master" => Master, "simulator" => Simulator, "workbench" => Workbench, "monitor" => Monitor, "plc" => Plc, "mqtt" => Mqtt, "quick" => Quick, "virtualserial" => VirtualSerial, _ => Home };
+    public object CurrentPage => SelectedNav.Key switch { "serial" => Serial, "network" => Network, "netconfig" => NetworkConfig, "master" => Master, "simulator" => Simulator, "workbench" => Workbench, "monitor" => Monitor, "plc" => Plc, "mqtt" => Mqtt, "opc" => Opc, "quick" => Quick, "virtualserial" => VirtualSerial, _ => Home };
     public string CurrentTitle => SelectedNav.Title;
     public string CurrentSubtitle => SelectedNav.Subtitle;
     public ParameterCommand NavigateCommand { get; }
@@ -92,7 +95,7 @@ public sealed class ShellViewModel : Observable
         _preferences = useSettings ? Preferences.Load() : new();
         _preferences.UpgradeTheme();
         if (!VirtualSerialVisible) Navigation.Remove(Navigation.First(item => item.Key == "virtualserial"));
-        Serial = new(Hub); Network = new(Hub); Master = new(Hub); Workbench = new(Hub); Monitor = new(Hub); Plc = new(Hub); Mqtt = new(Hub); Quick = new(Hub); Home = new(this);
+        Serial = new(Hub); Network = new(Hub); Master = new(Hub); Workbench = new(Hub); Monitor = new(Hub); Plc = new(Hub); Mqtt = new(Hub); Opc = new(Hub); Quick = new(Hub); Home = new(this);
         SystemSettings = new(Hub, useSettings ? Save : () => { }, startup ?? new WindowsStartupRegistration()); Quick.System = SystemSettings;
         _selected = Navigation[0];
         NavigateCommand = new(p => Navigate(p?.ToString() ?? "home"));
@@ -117,6 +120,7 @@ public sealed class ShellViewModel : Observable
         foreach (var (key, obj) in objects) _preferences.Transfer(key, obj, save);
         _preferences.Transfer("plc", Plc, save);
         _preferences.Transfer("mqtt", Mqtt, save);
+        _preferences.Transfer("opc", Opc, save);
         if (save && _networkConfig is not null) _preferences.Transfer("netconfig", _networkConfig, true);
         _preferences.Transfer("quick", Quick, save);
         _preferences.Transfer("system", SystemSettings, save);
@@ -126,11 +130,12 @@ public sealed class ShellViewModel : Observable
     public async Task Close(bool save = true)
     {
         Quick.Close();
+        Opc.Cancel();
         if (_virtualSerial is not null) await _virtualSerial.Close();
         if (_networkConfig is not null) await _networkConfig.Close();
         await Task.WhenAll(Serial.ConnectCommand.Completion, Network.ConnectCommand.Completion, _simulator?.ToggleCommand.Completion ?? Task.CompletedTask);
         await Task.WhenAll(Serial.Close(), Network.Close(), Master.Close(), _simulator?.Close() ?? Task.CompletedTask, Plc.Close(), Mqtt.Close(),
-            Monitor.ExportCommand.Completion, Monitor.ImportCommand.Completion, Mqtt.ExportCommand.Completion);
+            Monitor.ExportCommand.Completion, Monitor.ImportCommand.Completion, Mqtt.ExportCommand.Completion, Opc.ReadCommand.Completion, Opc.ExportCommand.Completion);
         Hub.Close();
         if (save) Save();
     }

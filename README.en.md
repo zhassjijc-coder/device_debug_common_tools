@@ -2,7 +2,7 @@
 
 # Device Debug Tools | Serial, Modbus, PLC & MQTT Debugging Toolbox
 
-**Device Debug Tools** (设备联调工具) is a desktop communication workbench for embedded, industrial and IoT development. Serial, TCP/UDP, Modbus, PLC, MQTT, device configuration and local screenshot/OCR tools share a light-themed workspace. Both editions are at **1.2**.
+**Device Debug Tools** (设备联调工具) is a desktop communication workbench for embedded, industrial and IoT development. Serial, TCP/UDP, Modbus, PLC, MQTT, OPC UA, device configuration and local screenshot/OCR tools share a light-themed workspace. Both editions are at **1.3**.
 
 | Edition | Stack | Guide |
 | --- | --- | --- |
@@ -17,10 +17,11 @@
 - TCP clients, multi-client servers, UDP, echo and fixed replies.
 - Modbus RTU/TCP master reads, writes, polling and shared-memory slave simulation.
 - Siemens S7, Mitsubishi MC 3E and Omron FINS/TCP clients, monitoring and simulated servers.
+- **OPC UA** — Enter the IP address and port (default 4840). Add an endpoint path such as `/UA/Server` if required. Choose 读取全部点位 to read accessible variables under `Objects`, deduplicated by NodeId. Filter and export the snapshot as JSON. Anonymous read-only access with security mode None requires a trusted network. OPC DA is unsupported.
 - MQTT 3.1.1/5, QoS, subscriptions, publishing, retained messages, wills, reconnection and templates.
 - ZLAN device discovery, network/serial parameters, templates and verified write/readback.
 - Frame generation, sending through existing connections, traffic inspection, conversion and CSV/JSON export.
-- System settings, background startup, tray, F1 capture, colored annotations, F3 pins and local OCR.
+- System settings, background startup, tray, F1 capture, pen (P), opaque masking (M), F3 pins and local OCR. Press Enter for a new line and Ctrl+Enter to finish editing. OCR keeps masks in place.
 
 ## Repository layout
 
@@ -42,16 +43,16 @@ scripts/package-source.py # source archive for both editions
 
 ## Getting started
 
-### Download V1.2 binaries
+### Download V1.3 binaries
 
-Open [GitHub Releases / Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2), download and extract the entire matching archive:
+Open [GitHub Releases / Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.3), download and extract the entire matching archive:
 
 | Download | Platform | Run |
 | --- | --- | --- |
-| [Windows C# WPF](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.2/LinkLab-1.2-windows-x64-wpf.zip) | Windows 10/11 x64 | `LinkLab.exe` |
-| [Windows Python Qt](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.2/LinkLab-1.2-windows-x64-qt.zip) | Windows 10/11 x64 | `LinkLabQt.exe` |
-| [Linux Qt AMD64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.2/LinkLab-1.2-linux-amd64-qt.tar.gz) | Ubuntu 22.04/24.04 · Intel/AMD 64-bit | `./LinkLabQt` |
-| [Linux Qt ARM64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.2/LinkLab-1.2-linux-arm64-qt.tar.gz) | Ubuntu 24.04 · ARM 64-bit | `./LinkLabQt` |
+| [Windows C# WPF](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.3/LinkLab-1.3-windows-x64-wpf.zip) | Windows 10/11 x64 | `LinkLab.exe` |
+| [Windows Python Qt](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.3/LinkLab-1.3-windows-x64-qt.zip) | Windows 10/11 x64 | `LinkLabQt.exe` |
+| [Linux Qt AMD64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.3/LinkLab-1.3-linux-amd64-qt.tar.gz) | Ubuntu 22.04/24.04 · Intel/AMD 64-bit | `./LinkLabQt` |
+| [Linux Qt ARM64](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/download/V1.3/LinkLab-1.3-linux-arm64-qt.tar.gz) | Ubuntu 24.04 · ARM 64-bit | `./LinkLabQt` |
 
 No Python installation or .NET SDK is needed. The Linux package contains a native executable without an `.exe` suffix; extract with `tar -xzf` and install the system/OCR packages listed in the platform guide. Keep the full Windows directory; OCR may require the VC++ x64 runtime. See [build and release notes](docs/releases/build.md).
 

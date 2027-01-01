@@ -7,10 +7,16 @@ namespace LinkLab.App;
 
 [Flags]
 internal enum CaptureEdge { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8 }
-internal enum CaptureTool { Select, Text, Rectangle, Square }
-internal sealed record CaptureMark(Rect Bounds, string? Text, Color Color, double FontSize = 20, double WrapWidth = 0)
+internal enum CaptureTool { Select, Text, Rectangle, Square, Pen, Mask }
+internal sealed record CaptureMark(Rect Bounds, string? Text, Color Color, double FontSize = 20, double WrapWidth = 0,
+    PathGeometry? Path = null, double Width = 0, bool Mask = false)
 {
     internal bool IsText => Text is not null;
+    internal Vector Offset => Bounds.TopLeft - Path!.Bounds.TopLeft + new Vector(Width / 2, Width / 2);
+    internal Pen BrushPen(double extra = 0) => new(new SolidColorBrush(Color), Width + extra)
+    {
+        StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round
+    };
 }
 
 internal static class CaptureEditing
@@ -58,7 +64,14 @@ internal static class CaptureEditing
 
     internal static void Draw(DrawingContext dc, CaptureMark mark)
     {
-        if (mark.IsText) dc.DrawText(Text(mark), mark.Bounds.TopLeft);
+        if (mark.Path is not null)
+        {
+            var shift = mark.Offset;
+            dc.PushTransform(new TranslateTransform(shift.X, shift.Y));
+            dc.DrawGeometry(null, mark.BrushPen(), mark.Path);
+            dc.Pop();
+        }
+        else if (mark.IsText) dc.DrawText(Text(mark), mark.Bounds.TopLeft);
         else dc.DrawRectangle(null, new Pen(new SolidColorBrush(mark.Color), 2), mark.Bounds);
     }
 

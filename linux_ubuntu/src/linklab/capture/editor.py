@@ -6,7 +6,7 @@ import math
 import threading
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSignalBlocker, QSizeF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPalette, QPen, QTextCharFormat, QTextCursor, QTextDocument, QWheelEvent
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPainterPathStroker, QPalette, QPen, QTextCharFormat, QTextCursor, QTextDocument, QWheelEvent
 from PySide6.QtWidgets import QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSpinBox, QStyle, QTextEdit, QVBoxLayout, QWidget
 
 from .hotkeys import GlobalHotkeys
@@ -24,6 +24,10 @@ class Mark:
     font_size: int = 20
     wrap_width: float = 300
     stroke_width: float = 2
+    path: QPainterPath | None = None
+
+    def path_offset(self):
+        return self.rect.center() - self.path.boundingRect().center()
 
     def clone(self):
         return replace(self, rect=QRectF(self.rect))
@@ -46,7 +50,15 @@ def _document(mark: Mark) -> QTextDocument:
 
 
 def _draw_mark(painter: QPainter, mark: Mark) -> None:
-    if mark.kind == "text":
+    if mark.path is not None:
+        painter.save()
+        painter.translate(mark.path_offset())
+        painter.setPen(QPen(QColor(mark.color), mark.stroke_width, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(mark.path)
+        painter.restore()
+    elif mark.kind == "text":
         painter.save()
         painter.translate(mark.rect.topLeft())
         _document(mark).drawContents(painter)
@@ -64,7 +76,7 @@ class _TextInput(QTextEdit):
     def keyPressEvent(self, event: QKeyEvent):
         if event.key() == Qt.Key.Key_Escape:
             self.canceled.emit()
-        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.accepted.emit()
         else:
             super().keyPressEvent(event)
@@ -89,6 +101,8 @@ class CaptureOverlay(QWidget):
         self.pan = QPointF()
         self.mode = "move"
         self.color = "#ee4253"
+        self.mask_color = "#182335"
+        self.widths = {"pen": 3, "mask": 24}
         self.font_size = 20
         self.selected = -1
         self._drag = ""
@@ -140,10 +154,18 @@ class CaptureOverlay(QWidget):
         tools.setSpacing(4)
         main.addLayout(tools)
         self.tool_buttons = {}
-        for label, mode in (("移动 V", "move"), ("文字 T", "text"), ("矩形 R", "rect"), ("正方形 S", "square")):
+        for label, mode in (("移动 V", "move"), ("文字 T", "text"), ("矩形 R", "rect"), ("正方形 S", "square"),
+                            ("画笔 P", "pen"), ("遮挡 M", "mask")):
             button = self._button(label, lambda checked=False, mode=mode: self.set_tool(mode), tools)
             button.setCheckable(True)
             self.tool_buttons[mode] = button
+        self.width_button = self._button("", self.cycle_width, tools)
+        self.width_button.setToolTip("点击切换笔宽，遮挡为不透明涂抹")
+        self._button("撤销", self.undo, tools)
+        self._button("删除", self.delete_selected, tools)
+        tools = QHBoxLayout()
+        tools.setSpacing(4)
+        main.addLayout(tools)
         for name, color in (("红", "#ee4253"), ("橙", "#ed9a23"), ("蓝", "#3065e8"), ("绿", "#14976d"), ("黑", "#182335"), ("白", "#ffffff")):
             button = self._button("", lambda checked=False, color=color: self.set_color(color), tools)
             button.setFixedSize(23, 23)
@@ -155,19 +177,17 @@ class CaptureOverlay(QWidget):
         self.font_box.setPrefix("字号 ")
         self.font_box.valueChanged.connect(self.set_font_size)
         tools.addWidget(self.font_box)
-        self._button("撤销", self.undo, tools)
-        self._button("删除", self.delete_selected, tools)
+        self._button("−", lambda: self.set_zoom(self.zoom / 1.2), tools)
+        self.zoom_label = QLabel("100%")
+        tools.addWidget(self.zoom_label)
+        self._button("+", lambda: self.set_zoom(self.zoom * 1.2), tools)
+        self._button("100%", lambda: self.set_zoom(1), tools)
         actions = QHBoxLayout()
         actions.setSpacing(4)
         main.addLayout(actions)
         for label, action in (("复制 ↵", "copy"), ("保存", "save"), ("贴图 F3", "pin"), ("文字识别", "ocr")):
             self._button(label, lambda checked=False, action=action: self.finish(action), actions)
-        self._button("−", lambda: self.set_zoom(self.zoom / 1.2), actions)
-        self.zoom_label = QLabel("100%")
-        actions.addWidget(self.zoom_label)
-        self._button("+", lambda: self.set_zoom(self.zoom * 1.2), actions)
-        self._button("100%", lambda: self.set_zoom(1), actions)
-        actions.addWidget(QLabel("Ctrl+Z 撤销 · 双击文字编辑 · 点选标注可切色"))
+        actions.addWidget(QLabel("文字中 ↵ 换行 · Ctrl+↵ 完成"))
         toolbar.adjustSize()
         return toolbar
 
@@ -199,8 +219,17 @@ class CaptureOverlay(QWidget):
         self.selected = -1
         self._update_ui()
 
+    def cycle_width(self):
+        if self.mode in self.widths:
+            sizes = (12, 24, 40, 64) if self.mode == "mask" else (2, 3, 5, 8)
+            self.widths[self.mode] = sizes[(sizes.index(self.widths[self.mode]) + 1) % len(sizes)]
+            self._update_ui()
+
     def set_color(self, color):
-        self.color = QColor(color).name()
+        if self.mode == "mask":
+            self.mask_color = QColor(color).name()
+        else:
+            self.color = QColor(color).name()
         if self._editor:
             palette = self._editor.palette()
             palette.setColor(QPalette.ColorRole.Text, QColor(self.color))
@@ -218,7 +247,7 @@ class CaptureOverlay(QWidget):
             self._editor.setTextColor(QColor(self.color))
         elif 0 <= self.selected < len(self.marks):
             self.save_state()
-            self.marks[self.selected].color = self.color
+            self.marks[self.selected].color = QColor(color).name()
         self._update_ui()
 
     def set_font_size(self, size):
@@ -329,6 +358,7 @@ class CaptureOverlay(QWidget):
         self._text_font_size = mark.font_size if mark else round(self.font_size / self._view_sx)
         self._text_wrap = wrap
         editor = _TextInput(self)
+        editor.setToolTip("Enter 换行，Ctrl+Enter 完成，Esc 取消")
         self._editor = editor
         editor.setAcceptRichText(False)
         editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
@@ -394,15 +424,21 @@ class CaptureOverlay(QWidget):
         right, bottom = math.ceil(source_rect.right() * sx), math.ceil(source_rect.bottom() * sy)
         raw = source.copy(QRect(left, top, right - left, bottom - top)).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
         raw.setDevicePixelRatio(1)
-        result = QImage(raw)  # Only detach the shared pixel buffer when drawing marks.
-        if annotated and self.marks:
-            painter = QPainter(result)
+        def render(target, marks):
+            painter = QPainter(target)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.translate(source_rect.left() * sx - left, source_rect.top() * sy - top)
             painter.scale(sx, sy)
-            for mark in self.marks:
+            for mark in marks:
                 _draw_mark(painter, mark)
             painter.end()
+        result = QImage(raw)
+        if annotated and self.marks:
+            render(result, self.marks)
+            # Keep text/boxes out of OCR, but never restore a masked area.
+            masks = [m for m in self.marks if m.kind == "mask"]
+            if masks:
+                render(raw, masks)
         return result, raw
 
     def _crop_source(self):
@@ -413,7 +449,7 @@ class CaptureOverlay(QWidget):
         return self.frame.image, self.selection, self.frame.image.width() / self.scene_size.width(), self.frame.image.height() / self.scene_size.height()
 
     def finish(self, action):
-        if self.selection.width() < 2 or self.selection.height() < 2:
+        if self._drag or self.selection.width() < 2 or self.selection.height() < 2:
             return
         image, original = self._selection_images(True)
         self.close()
@@ -430,6 +466,13 @@ class CaptureOverlay(QWidget):
     def _mark_at(self, point):
         for index in range(len(self.marks) - 1, -1, -1):
             mark = self.marks[index]
+            if mark.path is not None:
+                if mark.rect.adjusted(-5, -5, 5, 5).contains(point):
+                    stroker = QPainterPathStroker()
+                    stroker.setWidth(mark.stroke_width + 8 / self.zoom)
+                    if stroker.createStroke(mark.path).contains(point - mark.path_offset()):
+                        return index
+                continue
             if mark.rect.adjusted(-5, -5, 5, 5).contains(point) and (mark.kind == "text" or not mark.rect.adjusted(5, 5, -5, -5).contains(point)):
                 return index
         return -1
@@ -460,7 +503,7 @@ class CaptureOverlay(QWidget):
         point = self._clamp(self._event_world(event))
         self._origin, self._origin_rect = point, QRectF(self.selection)
         self.selected = -1
-        self._edge = self._edge_at(point)
+        self._edge = "" if self.mode in self.widths and self.selection.contains(point) else self._edge_at(point)
         if self._edge:
             self.save_state()
             self._drag = "resize"
@@ -469,7 +512,15 @@ class CaptureOverlay(QWidget):
             if self.mode == "text":
                 self.begin_text(local)
                 return
-            if self.mode in ("rect", "square"):
+            if self.mode in self.widths:
+                self._drag = self.mode
+                path = QPainterPath(local)
+                path.lineTo(local + QPointF(.001, 0))
+                width = self.widths[self.mode] / self._view_sx
+                color = self.mask_color if self.mode == "mask" else self.color
+                self._pending = Mark(self.mode, QRectF(), color, stroke_width=width, path=path)
+                self._extend_stroke(point)
+            elif self.mode in ("rect", "square"):
                 self._drag = "square" if self.mode == "square" or event.modifiers() & Qt.KeyboardModifier.ShiftModifier else "rect"
             else:
                 self.selected = self._mark_at(local)
@@ -495,6 +546,15 @@ class CaptureOverlay(QWidget):
                 self._drag = ""
                 self.begin_text(self.marks[index].rect.topLeft(), index)
 
+    def _extend_stroke(self, point):
+        mark = self._pending
+        local = point - self.selection.topLeft()
+        local = QPointF(max(0, min(local.x(), self.selection.width())), max(0, min(local.y(), self.selection.height())))
+        if (local - mark.path.currentPosition()).manhattanLength() * self.zoom >= .4:
+            mark.path.lineTo(local)
+        radius = mark.stroke_width / 2
+        mark.rect = mark.path.boundingRect().adjusted(-radius, -radius, radius, radius)
+
     def mouseMoveEvent(self, event):
         point = self._clamp(self._event_world(event))
         delta = point - self._origin
@@ -512,6 +572,8 @@ class CaptureOverlay(QWidget):
             rect = QRectF(self._origin_rect)
             rect.translate(delta)
             self.marks[self.selected].rect = rect
+        elif self._drag in self.widths:
+            self._extend_stroke(point)
         elif self._drag in ("rect", "square"):
             anchor, end = self._origin - self.selection.topLeft(), point - self.selection.topLeft()
             end = QPointF(max(0, min(end.x(), self.selection.width())), max(0, min(end.y(), self.selection.height())))
@@ -527,7 +589,9 @@ class CaptureOverlay(QWidget):
         self._update_ui()
 
     def mouseReleaseEvent(self, event):
-        if self._pending and self._pending.rect.width() >= 2 and self._pending.rect.height() >= 2 and len(self.marks) < 500:
+        if self._drag in self.widths:
+            self._extend_stroke(self._event_world(event))
+        if self._pending and (self._pending.path is not None or self._pending.rect.width() >= 2 and self._pending.rect.height() >= 2) and len(self.marks) < 500:
             self.save_state()
             self.marks.append(self._pending)
             self.selected = len(self.marks) - 1
@@ -544,6 +608,8 @@ class CaptureOverlay(QWidget):
 
     def keyPressEvent(self, event):
         key, control = event.key(), bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if self._drag in self.widths and key != Qt.Key.Key_Escape:
+            return
         if key == Qt.Key.Key_Escape:
             self.close()
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) or control and key == Qt.Key.Key_C:
@@ -563,8 +629,9 @@ class CaptureOverlay(QWidget):
             self.set_zoom(self.zoom * (1 / 1.2 if key == Qt.Key.Key_Minus else 1.2))
         elif control and key == Qt.Key.Key_0:
             self.set_zoom(1)
-        elif not control and key in (Qt.Key.Key_V, Qt.Key.Key_T, Qt.Key.Key_R, Qt.Key.Key_S):
-            self.set_tool({Qt.Key.Key_V: "move", Qt.Key.Key_T: "text", Qt.Key.Key_R: "rect", Qt.Key.Key_S: "square"}[key])
+        elif not control and key in (Qt.Key.Key_V, Qt.Key.Key_T, Qt.Key.Key_R, Qt.Key.Key_S, Qt.Key.Key_P, Qt.Key.Key_M):
+            self.set_tool({Qt.Key.Key_V: "move", Qt.Key.Key_T: "text", Qt.Key.Key_R: "rect", Qt.Key.Key_S: "square",
+                           Qt.Key.Key_P: "pen", Qt.Key.Key_M: "mask"}[key])
         else:
             super().keyPressEvent(event)
 
@@ -592,6 +659,8 @@ class CaptureOverlay(QWidget):
             self.font_box.setValue(self.font_size)
         for mode, button in self.tool_buttons.items():
             button.setChecked(self.mode == mode)
+        self.width_button.setVisible(self.mode in self.widths)
+        self.width_button.setText(f"笔宽 {self.widths.get(self.mode, 3)}")
         if valid:
             _, crop, sx, sy = self._crop_source()
             self._size.setText(f"{math.ceil(crop.right()*sx)-math.floor(crop.left()*sx)} × {math.ceil(crop.bottom()*sy)-math.floor(crop.top()*sy)} px · {self.zoom:.0%} · 标注 {len(self.marks)}")
@@ -656,7 +725,7 @@ class CaptureSession(QObject):
     closed = Signal()
     active_changed = Signal(object)
 
-    _shared = ("selection", "marks", "history", "zoom", "pan", "mode", "color",
+    _shared = ("selection", "marks", "history", "zoom", "pan", "mode", "color", "mask_color", "widths",
                "selected", "_drag", "_pending", "_editing", "_space")
 
     def __init__(self, frame: DesktopFrame, parent=None):

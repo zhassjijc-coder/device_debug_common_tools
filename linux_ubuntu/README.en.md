@@ -2,7 +2,7 @@
 
 # Device Debug Tools | Serial, Modbus, PLC & MQTT Debugging Toolbox
 
-The Python Qt edition of **Device Debug Tools** (设备联调工具) is implemented with **Python and PySide6 / Qt Widgets** for Ubuntu and is also runnable on Windows. Current version: **1.2**. Light theme by default, optional dark theme, and System settings pinned at the bottom. Serial, Modbus and PLC protocols are independent implementations; MQTT uses Eclipse Paho. No HslCommunication or paid vendor DLL is required.
+The Python Qt edition of **Device Debug Tools** (设备联调工具) is implemented with **Python and PySide6 / Qt Widgets** for Ubuntu and is also runnable on Windows. Current version: **1.3**. Light theme by default, optional dark theme, and System settings pinned at the bottom. Serial, Modbus and PLC protocols are independent implementations; MQTT uses Eclipse Paho. No HslCommunication or paid vendor DLL is required.
 
 ![Device Debug Tools · Python Qt workspace](docs/images/home.png)
 
@@ -14,6 +14,7 @@ The Python Qt edition of **Device Debug Tools** (设备联调工具) is implemen
 | TCP / UDP | TCP clients, multi-client servers, UDP, local binding and raw traffic |
 | Modbus master / simulator | RTU/TCP, FC01/02/03/04/05/06/0F/10, reads/writes, polling, coil/register memory and byte-order conversion |
 | PLC | S7 TCP, MC 3E binary, FINS/TCP, typed/bit reads and writes, monitoring, simulated servers, local loopback and memory snapshots |
+| OPC UA | Enter the IP address and port (default 4840). Add an endpoint path such as `/UA/Server` if required. Choose 读取全部点位 to read accessible variables under `Objects`, deduplicated by NodeId. Filter and export the snapshot as JSON. Anonymous read-only access with security mode None requires a trusted network. OPC DA is unsupported. |
 | MQTT | 3.1.1/5.0, TCP/TLS/WS/WSS, QoS0/1/2, acknowledged subscriptions/publishing, retained messages, wills, reconnect, templates and exports |
 | Device configuration | ZLAN UDP1092 discovery/query, network/serial settings, templates, target review, explicit writes and same-device readback |
 | Frames / inspector | RTU/TCP generation, custom HEX, existing-connection sending, filtering, CSV/JSON export, parsing and conversion |
@@ -40,13 +41,13 @@ Virtual serial remains hidden. Use existing `/dev/ttyUSB*`, `/dev/ttyACM*` or CO
 
 ### Portable binaries
 
-Download from [V1.2 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2); no source checkout or Python installation is needed:
+Download from [V1.3 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.3); no source checkout or Python installation is needed:
 
 | Archive | Platform | Entry point |
 | --- | --- | --- |
-| `LinkLab-1.2-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
-| `LinkLab-1.2-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
-| `LinkLab-1.2-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64 (glibc 2.39) | `./LinkLabQt` |
+| `LinkLab-1.3-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
+| `LinkLab-1.3-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
+| `LinkLab-1.3-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64 (glibc 2.39) | `./LinkLabQt` |
 
 On Linux, `uname -m` reports `x86_64` for AMD64 or `aarch64` for ARM64; ARM32 is not supported. Extract with `tar -xzf`, enter the directory and run `./LinkLabQt`. Keep the whole folder. Install the desktop libraries/fonts/OCR packages from the apt command below, but skip Python setup for portable builds. Windows Qt includes OCR engine/models.
 
@@ -126,7 +127,7 @@ On first display, the main window fits and centers within the available area of 
 - **PLC roles**: Use the top dropdown to choose client/monitoring or server/simulated memory. In server mode, set the listening IP and port, start the server, then read or write its memory. Switch back to the client to connect to the same simulator. Role selection starts no communication; switching to the server stops client polling.
 - **Connect PLC**: The client button opens a real connection and verifies S7/FINS handshakes; MC 3E reports TCP connectivity. Connection failures show the endpoint and reason beside the controls. Adjust the timeout and retry if needed. Connecting does not read or write PLC memory. Changing connection parameters releases the old connection; read/write actions can still connect on demand.
 - **Without hardware:** choose a PLC protocol and press “本机联调”. For Modbus, start the TCP simulator, then connect the master to its port. Avoid enabling echo on both ends of the same connection.
-- **Capture:** enable current shortcuts in System settings. F1 supports selections across monitors with different scale factors; drag the selection/handles, use the wheel to zoom and Space/middle-drag to pan. T adds text, R rectangles, S squares; colors are editable. Windows exports native screen pixels; changing the monitor layout cancels the current capture. Copy/save/pin include marks; OCR reads the original selection. F3 pins support wheel zoom and Ctrl+wheel opacity.
+- **Capture:** enable current shortcuts in System settings. F1 supports selections across monitors with different scale factors; drag the selection/handles, use the wheel to zoom and Space/middle-drag to pan. Use T for text, R for rectangles, S for squares, P for the pen and M for opaque masking. Select a color and click the width button to change the brush size. Press Enter for a new line or Ctrl+Enter to finish editing. Windows exports native screen pixels; changing the monitor layout cancels the current capture. Copy/save/pin include marks; OCR ignores ordinary annotations and retains masks. F3 pins support wheel zoom and Ctrl+wheel opacity.
 - **Desktop differences:** global F1/F3 support Windows and X11 with conflict detection. Wayland restrictions are shown, not bypassed. If shortcuts or desktop capture are unavailable, use your system capture tool, then pin its clipboard image or open an image for OCR. Tray visibility depends on desktop support/extensions.
 - **OCR:** Ubuntu uses local Tesseract and installed languages. Windows uses a local Tesseract installation or this repository's Windows native DLL/models. No image upload.
 - **MQTT:** an external Broker is required. TLS validates the certificate and hostname using system trust or a supplied CA. Client authentication uses PEM certificate/key files, not PFX. Templates omit connection/private-key passwords.
@@ -140,7 +141,7 @@ bash linux_ubuntu/scripts/test.sh
 python3 scripts/package-source.py
 ```
 
-Windows provides `linux_ubuntu/scripts/test.ps1`. Generated results go to `linux_ubuntu/artifacts/`; the combined source ZIP goes to `windows/artifacts/LinkLab-1.2-all-platforms-source.zip`. See [verification notes](docs/testing.en.md).
+Windows provides `linux_ubuntu/scripts/test.ps1`. Generated results go to `linux_ubuntu/artifacts/`; the combined source ZIP goes to `windows/artifacts/LinkLab-1.3-all-platforms-source.zip`. See [verification notes](docs/testing.en.md).
 
 The only Git ignore file is at the repository root, covering both platforms' build output, virtual environments, caches, logs, archives, secrets and local AI notes while retaining public documentation, screenshots and licenses.
 

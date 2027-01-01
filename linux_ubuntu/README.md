@@ -2,7 +2,7 @@
 
 # 设备联调工具｜串口、Modbus、PLC、MQTT 调试工具箱
 
-**设备联调工具**的 Python Qt 版，面向 Ubuntu，使用 **Python + PySide6 / Qt Widgets** 实现，也可在 Windows 上运行。当前版本 **1.2**。默认白色主题，可切换深色；系统配置固定在侧栏底部。串口、Modbus 和 PLC 协议使用独立实现，MQTT 使用 Eclipse Paho；不依赖 HslCommunication 或付费厂家 DLL。
+**设备联调工具**的 Python Qt 版，面向 Ubuntu，使用 **Python + PySide6 / Qt Widgets** 实现，也可在 Windows 上运行。当前版本 **1.3**。默认白色主题，可切换深色；系统配置固定在侧栏底部。串口、Modbus 和 PLC 协议使用独立实现，MQTT 使用 Eclipse Paho；不依赖 HslCommunication 或付费厂家 DLL。
 
 ![设备联调工具 · Python Qt 工作台](docs/images/home.png)
 
@@ -14,6 +14,7 @@
 | TCP / UDP | TCP 客户端、多客户端服务器、UDP，本地绑定、原始报文收发 |
 | Modbus 主站 / 设备模拟 | RTU/TCP，FC01/02/03/04/05/06/0F/10，读写、持续轮询、线圈/寄存器内存、数值及字节序转换 |
 | PLC 调试 | S7 TCP、MC 3E 二进制、FINS/TCP，常用数值与位地址、读写、连续监视、服务器模拟、本机联调、内存快照导入导出 |
+| OPC UA 调试 | 输入 IP 和端口（默认 4840），点击“读取全部点位”。有专用路径时补填 `/UA/Server` 等端点路径。从 `Objects` 递归读取可访问的变量，按 NodeId 去重，可筛选并导出 JSON。仅支持匿名只读、安全模式 None，请在可信网络使用。不支持 OPC DA。 |
 | MQTT | 3.1.1/5.0，TCP/TLS/WS/WSS，QoS0/1/2，订阅确认、发布确认、Retain、遗嘱、自动重连、模板和消息导出 |
 | 网口配置 | ZLAN UDP1092 发现/定向查询，网络及串口参数、模板、身份核对、写入确认与同设备回读 |
 | 报文 / 监视工具 | 按地址生成 RTU/TCP 报文、自定义 HEX、经现有连接发送、收发筛选、CSV/JSON、协议解析及数值转换 |
@@ -40,13 +41,13 @@
 
 ### 直接运行便携版
 
-从 [V1.2 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2) 下载对应包，无需安装 Python 或下载源码：
+从 [V1.3 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.3) 下载对应包，无需安装 Python 或下载源码：
 
 | 包名 | 系统/架构 | 入口 |
 | --- | --- | --- |
-| `LinkLab-1.2-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
-| `LinkLab-1.2-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
-| `LinkLab-1.2-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64（glibc 2.39） | `./LinkLabQt` |
+| `LinkLab-1.3-windows-x64-qt.zip` | Windows 10/11 x64 | `LinkLabQt.exe` |
+| `LinkLab-1.3-linux-amd64-qt.tar.gz` | Ubuntu 22.04/24.04 AMD64 | `./LinkLabQt` |
+| `LinkLab-1.3-linux-arm64-qt.tar.gz` | Ubuntu 24.04 ARM64（glibc 2.39） | `./LinkLabQt` |
 
 Linux 用 `uname -m` 查看架构：`x86_64` 选择 AMD64，`aarch64` 选择 ARM64（不支持 32 位 ARM）。用 `tar -xzf 包名.tar.gz` 解压并进入目录运行。保留整个文件夹；Linux 仍需安装下方 apt 命令中的系统库、字体及 OCR 组件，便携版无需执行 Python setup 脚本。Windows Qt 包已附带 OCR 引擎和模型。
 
@@ -126,7 +127,7 @@ PyCharm 菜单参考官方的 [解释器配置](https://www.jetbrains.com/help/p
 - **PLC 工作角色**：顶部下拉选择“客户端 / 监视”或“服务器 / 模拟内存”。服务端模式中设置监听 IP 和端口，点击“启动服务器”，再读写模拟内存；切回客户端可连接同一模拟器。切换角色不会自动启动通信，转到服务端时会停止客户端连续监视。
 - **连接 PLC**：客户端点击“连接 PLC”后才检查真实连接，S7/FINS 验证协议握手，MC 3E 显示 TCP 连通状态。连接失败会在连接区域提示目标地址及原因，可调整超时后重试；连接检查不读写设备内存。修改连接参数会释放旧连接，也可直接执行一次读写并按需连接。
 - **无硬件联调**：PLC 页面选择协议后点“本机联调”。Modbus 页面先启动本机 TCP 模拟，再让主站连接对应端口。TCP 服务器与 UDP 默认向现有目标发送，避免两个开启回显的端点相互循环。
-- **截图**：系统配置中开启当前截图热键，F1 支持多屏及不同缩放比例下的跨屏框选，拖动选区或控制点，滚轮缩放、空格/中键平移；T 文字、R 矩形、S 正方形，颜色可切换。Windows 按屏幕原生像素导出，修改显示器布局会取消当前截图。复制/保存/贴图包含标注，OCR 识别原始选区。F3 贴图后滚轮缩放、Ctrl+滚轮调透明度。
+- **截图**：系统配置中开启当前截图热键，F1 支持多屏及不同缩放比例下的跨屏框选，拖动选区或控制点，滚轮缩放、空格/中键平移；T 文字、R 矩形、S 正方形、P 画笔、M 不透明遮挡。可换色，点击笔宽切换粗细。文字中按 Enter 换行，Ctrl+Enter 完成。Windows 按屏幕原生像素导出，修改显示器布局会取消当前截图。复制/保存/贴图包含标注，OCR 忽略普通标注并保留遮挡。F3 贴图后滚轮缩放、Ctrl+滚轮调透明度。
 - **桌面差异**：F1/F3 支持 Windows 和 X11，并检测占用；Wayland 下不绕过系统限制。全局键或屏幕读取不可用时，页面会提示，可使用系统截图，再从剪贴板贴图或打开图片进行 OCR。Ubuntu 托盘图标是否显示取决于桌面扩展。
 - **OCR**：Ubuntu 使用本机 Tesseract 可执行文件及语言包；Windows 可使用本机安装的 Tesseract，或同仓库 Windows 版中的原生 DLL 与模型。图像不上传。
 - **MQTT**：需要外部 Broker；TLS 使用系统信任链或指定 CA，双向认证用 PEM 证书/私钥，不导入 PFX。模板不保存连接密码或私钥密码。
@@ -140,7 +141,7 @@ bash linux_ubuntu/scripts/test.sh
 python3 scripts/package-source.py
 ```
 
-Windows 使用 `linux_ubuntu/scripts/test.ps1`。输出位于 `linux_ubuntu/artifacts/`，综合源码包位于 `windows/artifacts/LinkLab-1.2-all-platforms-source.zip`。Qt 截图见 `docs/images/`；平台验证边界见 [测试记录](docs/testing.md)。
+Windows 使用 `linux_ubuntu/scripts/test.ps1`。输出位于 `linux_ubuntu/artifacts/`，综合源码包位于 `windows/artifacts/LinkLab-1.3-all-platforms-source.zip`。Qt 截图见 `docs/images/`；平台验证边界见 [测试记录](docs/testing.md)。
 
 Git 忽略文件仅在仓库根目录，排除两端的构建结果、`.venv`、Python 缓存、测试日志、发布包、私密配置和本地 AI 文档；保留源码、公开说明、截图及许可证。
 

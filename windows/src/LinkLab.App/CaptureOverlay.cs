@@ -11,7 +11,7 @@ public enum CaptureAction { Copy, Save, Pin, Ocr }
 
 public sealed class CaptureOverlay : Window
 {
-    private enum Drag { None, New, Move, Resize, Mark, Rectangle, Square, Pan }
+    private enum Drag { None, New, Move, Resize, Mark, Rectangle, Square, Pan, Stroke }
     private sealed record State(Rect Selection, CaptureMark[] Marks);
     private readonly DesktopFrame _frame;
     private readonly Grid _viewport = new() { ClipToBounds = true };
@@ -37,6 +37,11 @@ public sealed class CaptureOverlay : Window
     private CaptureEdge _edge;
     private CaptureTool _tool;
     private Color _color = Color.FromRgb(238, 66, 83);
+    private Color _maskColor = Color.FromRgb(24, 35, 53);
+    private readonly int[] _penWidths = [2, 3, 5, 8], _maskWidths = [12, 24, 40, 64];
+    private int _penIndex = 1, _maskIndex = 1;
+    private Button _widthButton = null!;
+    private int StrokeWidth => _tool == CaptureTool.Mask ? _maskWidths[_maskIndex] : _penWidths[_penIndex];
     private double _zoom = 1, _fontSize = 20;
     private bool _space;
     private int _selectedMark = -1, _editingMark = -1;
@@ -95,12 +100,22 @@ public sealed class CaptureOverlay : Window
     private Border CreateToolbar()
     {
         var content = new StackPanel(); var tools = new WrapPanel(); content.Children.Add(tools);
-        foreach (var (label, tool) in new[] { ("移动 V", CaptureTool.Select), ("文字 T", CaptureTool.Text), ("矩形 R", CaptureTool.Rectangle), ("正方形 S", CaptureTool.Square) })
+        foreach (var (label, tool) in new[] { ("移动 V", CaptureTool.Select), ("文字 T", CaptureTool.Text), ("矩形 R", CaptureTool.Rectangle), ("正方形 S", CaptureTool.Square), ("画笔 P", CaptureTool.Pen), ("遮挡 M", CaptureTool.Mask) })
         {
             var button = Button(label, () => SelectTool(tool));
             button.ToolTip = tool == CaptureTool.Select ? "拖动选区内部移动，拖动边角调整大小；点击标注可移动，双击文字可编辑" : "点击或拖动选区内添加标注";
             _toolButtons.Add(tool, button); tools.Children.Add(button);
         }
+        _widthButton = Button("", () =>
+        {
+            if (_tool == CaptureTool.Mask) _maskIndex = (_maskIndex + 1) % _maskWidths.Length;
+            else _penIndex = (_penIndex + 1) % _penWidths.Length;
+            Update();
+        });
+        _widthButton.ToolTip = "点击切换笔宽，遮挡为不透明涂抹";
+        tools.Children.Add(_widthButton);
+        tools.Children.Add(Button("撤销", Undo)); tools.Children.Add(Button("删除", DeleteMark));
+        tools = new WrapPanel(); content.Children.Add(tools);
         foreach (var (name, value) in new[] { ("红色", "#EE4253"), ("橙色", "#ED9A23"), ("蓝色", "#3065E8"), ("绿色", "#14976D"), ("黑色", "#182335"), ("白色", "#FFFFFF") })
         {
             Color color = (Color)ColorConverter.ConvertFromString(value);
@@ -109,13 +124,12 @@ public sealed class CaptureOverlay : Window
             button.ToolTip = name + " · 修改当前选中标注及后续标注颜色"; tools.Children.Add(button);
         }
         tools.Children.Add(Button("字−", () => ChangeFont(-2))); tools.Children.Add(_fontLabel); tools.Children.Add(Button("字+", () => ChangeFont(2)));
-        tools.Children.Add(Button("撤销", Undo)); tools.Children.Add(Button("删除", DeleteMark));
         var actions = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) }; content.Children.Add(actions);
         foreach (var (label, action) in new[] { ("复制 ↵", CaptureAction.Copy), ("保存", CaptureAction.Save), ("贴图 F3", CaptureAction.Pin), ("文字识别", CaptureAction.Ocr) })
             actions.Children.Add(Button(label, () => Finish(action)));
-        actions.Children.Add(Button("−", () => ZoomAt(_zoom / 1.2, Center()))); actions.Children.Add(_zoomLabel);
-        actions.Children.Add(Button("+", () => ZoomAt(_zoom * 1.2, Center()))); actions.Children.Add(Button("100%", ResetZoom));
-        actions.Children.Add(new TextBlock { Text = "Ctrl+Z 撤销 · 选中文字/框后可切色", FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) });
+        tools.Children.Add(Button("−", () => ZoomAt(_zoom / 1.2, Center()))); tools.Children.Add(_zoomLabel);
+        tools.Children.Add(Button("+", () => ZoomAt(_zoom * 1.2, Center()))); tools.Children.Add(Button("100%", ResetZoom));
+        actions.Children.Add(new TextBlock { Text = "文字中 ↵ 换行 · Ctrl+↵ 完成", FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) });
         var toolbar = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(5), Child = content, Cursor = Cursors.Arrow };
         toolbar.SetResourceReference(Border.BackgroundProperty, "Card"); toolbar.SetResourceReference(Border.BorderBrushProperty, "Line");
         return toolbar;
@@ -164,7 +178,8 @@ public sealed class CaptureOverlay : Window
     }
     private void SetColor(Color color)
     {
-        _color = color;
+        if (_tool == CaptureTool.Mask) _maskColor = color;
+        else _color = color;
         if (_textEditor is not null) { _textEditor.Foreground = new SolidColorBrush(color); _textEditor.Background = TextBackground(color); }
         else if (_selectedMark >= 0) { SaveState(); _marks[_selectedMark] = _marks[_selectedMark] with { Color = color }; }
         Update();
@@ -204,7 +219,8 @@ public sealed class CaptureOverlay : Window
         if (_tool != CaptureTool.Select && !_selection.IsEmpty && _selection.Contains(point))
         {
             if (_tool == CaptureTool.Text) { EditText(Local(point)); e.Handled = true; return; }
-            _drag = _tool == CaptureTool.Square || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? Drag.Square : Drag.Rectangle;
+            if (_tool is CaptureTool.Pen or CaptureTool.Mask) BeginStroke(Local(point));
+            else _drag = _tool == CaptureTool.Square || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? Drag.Square : Drag.Rectangle;
         }
         else
         {
@@ -228,6 +244,26 @@ public sealed class CaptureOverlay : Window
         }
         _scene.CaptureMouse(); Update(); e.Handled = true;
     }
+    private void BeginStroke(Point start)
+    {
+        _drag = Drag.Stroke;
+        var segment = new PolyLineSegment();
+        segment.Points.Add(start + new Vector(.001, 0)); // A click paints one round dot.
+        var path = new PathGeometry([new PathFigure(start, [segment], false) { IsFilled = false }]);
+        bool mask = _tool == CaptureTool.Mask;
+        _pending = new(Rect.Empty, null, mask ? _maskColor : _color, Path: path, Width: StrokeWidth, Mask: mask);
+        ExtendStroke(start);
+    }
+    private void ExtendStroke(Point point)
+    {
+        if (_pending?.Path is not { } path) return;
+        var points = ((PolyLineSegment)path.Figures[0].Segments[0]).Points;
+        point = new(Math.Clamp(point.X, 0, _selection.Width), Math.Clamp(point.Y, 0, _selection.Height));
+        if ((point - points[^1]).Length * _zoom >= .4) points.Add(point);
+        var bounds = path.Bounds;
+        bounds.Inflate(_pending.Width / 2, _pending.Width / 2);
+        _pending = _pending with { Bounds = bounds };
+    }
     private void MouseMoveOnScene(object sender, MouseEventArgs e)
     {
         Point point = Clamp(e.GetPosition(_scene));
@@ -245,6 +281,7 @@ public sealed class CaptureOverlay : Window
             case Drag.Mark:
                 if (_selectedMark >= 0) _marks[_selectedMark] = _marks[_selectedMark] with { Bounds = CaptureEditing.Move(_originRect, delta, _selection.Size) };
                 break;
+            case Drag.Stroke: ExtendStroke(Local(point)); break;
             case Drag.Rectangle:
             case Drag.Square:
                 _pending = new(CaptureEditing.Box(Local(_origin), Local(point), _selection.Size, _drag == Drag.Square), null, _color); break;
@@ -255,8 +292,15 @@ public sealed class CaptureOverlay : Window
     {
         if (_drag == Drag.None || IsTextInput(e.OriginalSource)) return;
         if (e.ChangedButton != MouseButton.Left && e.ChangedButton != MouseButton.Middle) return;
-        if (_pending is { Bounds.Width: >= 2, Bounds.Height: >= 2 } && _marks.Count < 500) { SaveState(); _marks.Add(_pending); _selectedMark = _marks.Count - 1; }
+        if (_drag == Drag.Stroke) ExtendStroke(Local(e.GetPosition(_scene)));
+        CommitPending();
         _pending = null; _drag = Drag.None; _scene.ReleaseMouseCapture(); Update();
+    }
+    private void CommitPending()
+    {
+        if (_pending is not { Bounds.Width: >= 2, Bounds.Height: >= 2 } || _marks.Count >= 500) return;
+        _pending.Path?.Freeze();
+        SaveState(); _marks.Add(_pending); _selectedMark = _marks.Count - 1;
     }
     private CaptureEdge EdgeAt(Point point)
     {
@@ -275,6 +319,11 @@ public sealed class CaptureOverlay : Window
         {
             var mark = _marks[n]; Rect hit = mark.Bounds; hit.Inflate(6 / _zoom, 6 / _zoom);
             if (!hit.Contains(point)) continue;
+            if (mark.Path is not null)
+            {
+                if (mark.Path.StrokeContains(mark.BrushPen(8 / _zoom), point - mark.Offset)) return n;
+                continue;
+            }
             Rect inside = mark.Bounds; inside.Inflate(-6 / _zoom, -6 / _zoom);
             if (mark.IsText || inside.IsEmpty || !inside.Contains(point)) return n;
         }
@@ -307,7 +356,7 @@ public sealed class CaptureOverlay : Window
             Width = wrapWidth + 2 + SystemParameters.VerticalScrollBarWidth, MinHeight = _fontSize + 12,
             MaxHeight = Math.Max(_fontSize + 12, Math.Min(200, _selection.Height - local.Y)), VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalContentAlignment = VerticalAlignment.Top,
-            ToolTip = "Enter 完成文字；Shift+Enter 换行；Esc 取消本次编辑"
+            ToolTip = "Enter 换行，Ctrl+Enter 完成，Esc 取消"
         };
         Canvas.SetLeft(_textEditor, _selection.X + local.X); Canvas.SetTop(_textEditor, _selection.Y + local.Y);
         _scene.Children.Add(_textEditor);
@@ -317,10 +366,21 @@ public sealed class CaptureOverlay : Window
             // Scrollbar width is theme dependent. Keep the text viewport stable when reopening a label.
             _textEditor.Width = Math.Max(2, _textEditor.Width + wrapWidth - contentHost.ViewportWidth); _textEditor.UpdateLayout();
         }
-        _textEditor.PreviewKeyDown += (_, e) =>
+        _textEditor.PreviewKeyDown += (sender, e) =>
         {
             if (e.Key == Key.Escape) { CancelText(); e.Handled = true; }
-            else if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) { CommitText(); e.Handled = true; }
+            else if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { CommitText(); return; }
+                var editor = (TextBox)sender;
+                if (editor.Text.Length - editor.SelectionLength + Environment.NewLine.Length > editor.MaxLength) return;
+                int next = editor.SelectionStart + Environment.NewLine.Length;
+                editor.SelectedText = Environment.NewLine;
+                editor.Select(next, 0);
+                int line = editor.GetLineIndexFromCharacterIndex(next);
+                if (line >= 0 && line < editor.LineCount) editor.ScrollToLine(line);
+            }
         };
         if (ShowActivated) _textEditor.Focus(); _textEditor.CaretIndex = _textEditor.Text.Length; Update();
     }
@@ -350,6 +410,7 @@ public sealed class CaptureOverlay : Window
     private void KeyPressed(object sender, KeyEventArgs e)
     {
         if (_textEditor is not null) return;
+        if (_drag == Drag.Stroke && e.Key != Key.Escape) return;
         if (e.Key == Key.Escape) Close();
         else if (e.Key == Key.Enter) Finish(CaptureAction.Copy);
         else if (e.Key == Key.F3) Finish(CaptureAction.Pin);
@@ -361,9 +422,9 @@ public sealed class CaptureOverlay : Window
         else if (e.Key is Key.Add or Key.OemPlus) ZoomAt(_zoom * 1.2, Center());
         else if (e.Key is Key.Subtract or Key.OemMinus) ZoomAt(_zoom / 1.2, Center());
         else if (e.Key == Key.D0 && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) ResetZoom();
-        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.V or Key.T or Key.R or Key.S)
+        else if (Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.V or Key.T or Key.R or Key.S or Key.P or Key.M)
         {
-            SelectTool(e.Key switch { Key.T => CaptureTool.Text, Key.R => CaptureTool.Rectangle, Key.S => CaptureTool.Square, _ => CaptureTool.Select });
+            SelectTool(e.Key switch { Key.T => CaptureTool.Text, Key.R => CaptureTool.Rectangle, Key.S => CaptureTool.Square, Key.P => CaptureTool.Pen, Key.M => CaptureTool.Mask, _ => CaptureTool.Select });
         }
         else return;
         e.Handled = true;
@@ -380,6 +441,8 @@ public sealed class CaptureOverlay : Window
         _outline.Visibility = _size.Visibility = _markLayer.Visibility = valid ? Visibility.Visible : Visibility.Collapsed;
         _toolbar.Visibility = valid && _drag == Drag.None ? Visibility.Visible : Visibility.Collapsed;
         _zoomLabel.Text = $"{_zoom:P0}"; _fontLabel.Text = _fontSize.ToString("0");
+        _widthButton.Visibility = _tool is CaptureTool.Pen or CaptureTool.Mask ? Visibility.Visible : Visibility.Collapsed;
+        _widthButton.Content = $"笔宽 {StrokeWidth}";
         foreach (var pair in _toolButtons) pair.Value.FontWeight = pair.Key == _tool ? FontWeights.Bold : FontWeights.Normal;
         foreach (var handle in _handles) handle.Visibility = valid ? Visibility.Visible : Visibility.Collapsed;
         if (valid)
@@ -425,6 +488,13 @@ public sealed class CaptureOverlay : Window
         EditText(_marks[index].Bounds.TopLeft, index); _textEditor!.Text = text; CommitText();
     }
     internal void BoxForVerification(Rect rect, Color color) { SaveState(); _marks.Add(new(rect, null, color)); _selectedMark = _marks.Count - 1; Update(); }
+    internal void StrokeForVerification(bool mask, Point start, Point end)
+    {
+        SelectTool(mask ? CaptureTool.Mask : CaptureTool.Pen);
+        BeginStroke(start); ExtendStroke(end); CommitPending();
+        _pending = null; _drag = Drag.None; Update();
+    }
+    internal TextBox BeginLabelForVerification(Point point) { EditText(point); return _textEditor!; }
     internal void ColorForVerification(Color color) => SetColor(color);
     internal void UndoForVerification() => Undo();
     internal void ZoomForVerification(double zoom) => ZoomAt(zoom, Center());
@@ -436,11 +506,15 @@ public sealed class CaptureOverlay : Window
         raw = DesktopCapture.Crop(_frame.Image, rect);
         var scale = new Vector(_frame.Image.PixelWidth / SceneSize.Width, _frame.Image.PixelHeight / SceneSize.Height);
         var offset = new Vector(_selection.Left * scale.X - rect.X, _selection.Top * scale.Y - rect.Y);
-        return includeAnnotations ? CaptureEditing.Composite(raw, scale, offset, _marks) : raw;
+        if (!includeAnnotations) return raw;
+        var result = CaptureEditing.Composite(raw, scale, offset, _marks);
+        // OCR ignores ordinary annotations but must retain opaque masks.
+        raw = CaptureEditing.Composite(raw, scale, offset, _marks.Where(m => m.Mask).ToArray());
+        return result;
     }
     public void Finish(CaptureAction action)
     {
-        if (_selection.IsEmpty || _selection.Width < 2 || _selection.Height < 2) return;
+        if (_drag != Drag.None || _selection.IsEmpty || _selection.Width < 2 || _selection.Height < 2) return;
         var image = RenderSelection(true, out var raw);
         OriginalImage = raw;
         Close(); Completed?.Invoke(image, action);

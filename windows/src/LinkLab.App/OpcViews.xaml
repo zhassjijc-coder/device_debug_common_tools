@@ -1,0 +1,45 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:LinkLab.App">
+  <DataTemplate DataType="{x:Type local:OpcVm}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
+      <StackPanel>
+        <Border Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+          <StackPanel>
+            <TextBlock Text="OPC UA 服务器" Style="{StaticResource SectionTitle}" />
+            <TextBlock Text="匿名只读 · 安全模式 None · 请在可信网络使用。默认只需填写 IP 和端口。" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,16" />
+            <WrapPanel IsEnabled="{Binding CanConfigure}">
+              <StackPanel Width="230" Margin="0,0,14,14"><TextBlock Text="IP 地址" Style="{StaticResource Caption}" /><TextBox Text="{Binding Host, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+              <StackPanel Width="100" Margin="0,0,14,14"><TextBlock Text="端口" Style="{StaticResource Caption}" /><TextBox Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+              <StackPanel Width="250" Margin="0,0,14,14"><TextBlock Text="端点路径（可留空，例如 /UA/Server）" Style="{StaticResource Caption}" /><TextBox Text="{Binding Path, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+            </WrapPanel>
+            <WrapPanel>
+              <Button Content="读取全部点位" Command="{Binding ReadCommand}" Style="{StaticResource PrimaryButton}" />
+              <Button Content="取消" Command="{Binding CancelCommand}" IsEnabled="{Binding CanCancel}" Margin="12,0,0,0" />
+            </WrapPanel>
+            <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,14,0,0" />
+          </StackPanel>
+        </Border>
+        <Border Style="{StaticResource CardBorder}">
+          <StackPanel>
+            <TextBlock Text="点位快照" Style="{StaticResource SectionTitle}" />
+            <WrapPanel Margin="0,0,0,14">
+              <TextBlock Text="筛选" VerticalAlignment="Center" Margin="0,0,10,0" />
+              <TextBox Width="250" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged, Delay=150}" ToolTip="筛选路径、NodeId、值或质量" />
+              <Button Content="导出 JSON" Margin="12,0" Command="{Binding ExportCommand}" IsEnabled="{Binding CanExport}" />
+              <TextBlock Text="{Binding Count}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" />
+            </WrapPanel>
+            <DataGrid ItemsSource="{Binding Points}" IsReadOnly="True" AutoGenerateColumns="False" Height="370" EnableRowVirtualization="True" CanUserAddRows="False">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="点位路径" Binding="{Binding Path}" Width="285" />
+                <DataGridTextColumn Header="NodeId" Binding="{Binding NodeId}" Width="165" />
+                <DataGridTextColumn Header="当前值" Binding="{Binding Value}" Width="155" />
+                <DataGridTextColumn Header="类型" Binding="{Binding Type}" Width="115" />
+                <DataGridTextColumn Header="质量" Binding="{Binding Quality}" Width="125" />
+                <DataGridTextColumn Header="时间 (UTC)" Binding="{Binding Timestamp}" Width="205" />
+              </DataGrid.Columns>
+            </DataGrid>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DataTemplate>
+</ResourceDictionary>

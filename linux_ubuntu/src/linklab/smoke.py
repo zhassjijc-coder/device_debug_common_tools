@@ -26,10 +26,12 @@ def run(app, output: Path):
     failures = []
     app.processEvents()
     try:
-        assert len(window.nav_buttons) == 11 and set(window.pages) == {"home", "settings"}
+        from asyncua import Client
+        Client('opc.tcp://127.0.0.1:4840/')
+        assert len(window.nav_buttons) == 12 and set(window.pages) == {"home", "settings"}
         assert "virtualserial" not in window.pages
         assert not window.settings.controller.enabled
-        findings.append(f"PASS {__version__} / 10 tools, settings pinned below navigation; virtual serial hidden; capture default off.")
+        findings.append(f"PASS {__version__} / 11 tools, settings pinned below navigation; virtual serial hidden; capture default off.")
         for key, *_ in MODULES:
             window.navigate(key)
             app.processEvents()
@@ -103,7 +105,7 @@ def run(app, output: Path):
         window.grab().save(str(output / "network-config-demo.png"))
         for width, height in ((1050, 760), (1440, 1000)):
             window.resize(width, height)
-            for key in ("home", "serial", "master", "plc", "mqtt", "netconfig", "settings"):
+            for key in ("home", "serial", "master", "plc", "mqtt", "opc", "netconfig", "settings"):
                 window.navigate(key); app.processEvents()
                 window.grab().save(str(output / f"{key}-{width}.png"))
                 if key == "plc":

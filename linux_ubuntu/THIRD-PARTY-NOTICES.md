@@ -6,6 +6,7 @@ The Python Qt edition of Device Debug Tools (设备联调工具) installs source
 | --- | --- | --- |
 | PySide6 / Shiboken6 / Qt | 6.8.3, Qt Widgets desktop UI | LGPLv3/GPLv3/commercial alternatives; this application uses Qt Core/Gui/Widgets/Network through the official dynamic Python packages. [Qt for Python](https://doc.qt.io/qtforpython-6/), [licensing](https://doc.qt.io/qtforpython-6/licenses.html), [source](https://code.qt.io/cgit/pyside/pyside-setup.git/) |
 | pySerial | 3.5, serial communication | BSD-3-Clause; [license/source](https://github.com/pyserial/pyserial/blob/v3.5/LICENSE.txt) |
+| asyncua | 3.0.1 for Python 3.11+, 1.1.8 for Python 3.10, OPC UA client | LGPL-3.0-or-later, [source](https://github.com/FreeOpcUa/opcua-asyncio). Portable releases include the package sources and license. |
 | Eclipse Paho MQTT Python | 2.1.0, MQTT | EPL-2.0 / EDL-1.0 alternatives; [license/source](https://github.com/eclipse-paho/paho.mqtt.python/tree/v2.1.0) |
 | python-xlib | 0.33, Linux X11 shortcuts | LGPL-2.1-or-later; [license/source](https://github.com/python-xlib/python-xlib) |
 | six | transitive dependency of python-xlib | MIT; [source](https://github.com/benjaminp/six) |

@@ -28,7 +28,8 @@ Enable capture, press **F1**, and drag to select a region. You can then continue
 - Use the move tool to drag the selection; drag its edges or eight handles to resize it.
 - Zoom the canvas with the mouse wheel or toolbar controls. Hold Space while dragging, or drag with the middle mouse button, to pan. Preview zoom does not change the original resolution of exported images.
 - Add text, rectangle or square annotations inside the selection. Change annotation colors with the toolbar palette and use Undo to step back through annotations.
-- Copy, save and pin export the annotated image. OCR reads the original region so annotations do not interfere with recognition.
-- Press **Enter** to complete capture or **Esc** to cancel.
+- Copy, save and pin export the annotated image. OCR ignores ordinary marks and retains masks.
+- Drag to draw with the pen (**P**) or an opaque mask (**M**). Click the brush width control to cycle sizes. Use **V** to move a mark.
+- While editing text, press **Enter** for a new line, **Ctrl+Enter** to finish, or **Esc** to cancel the edit. Outside the text box, **Enter** copies the capture.
 
 After **F3** pinning, drag the floating image to move it. Only the wheel changes image scale; the percentage appears below the image. **Ctrl + wheel** changes opacity. The fixed window preserves aspect ratio without resize handles or scrollbars, fitting the entire image within the current screen. The top toolbar contains only Copy and OCR, both using the original image.

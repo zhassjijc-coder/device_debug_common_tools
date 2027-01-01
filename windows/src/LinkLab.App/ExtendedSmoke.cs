@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using LinkLab.Core;
@@ -108,7 +109,35 @@ internal static class ExtendedSmoke
         dpiMarked.CopyPixels(new Int32Rect(10, 20, 1, 1), edgePixel, 4, 0);
         Check(edgePixel[0] > 200 && edgePixel[1] < 80 && edgePixel[2] > 200, "annotation export uses physical pixel scale and fractional crop origin");
         dpiOverlay.ZoomForVerification(.5); Check(DesktopCapture.Png(dpiOverlay.SelectedImage()).SequenceEqual(DesktopCapture.Png(dpiMarked)), "zooming out preserves high-DPI marked pixels");
-        dpiOverlay.Close();
+        var editor = dpiOverlay.BeginLabelForVerification(new Point(2, 2));
+        editor.Text = "A";
+        editor.CaretIndex = 1;
+        var enter = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(editor)!, 0, Key.Enter)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        editor.RaiseEvent(enter);
+        Check(enter.Handled && editor.IsVisible && editor.AcceptsReturn, "Enter must keep the multiline editor open");
+        editor.SelectedText = "B";
+        Check(editor.Text.Replace("\r", "") == "A\nB", "Enter inserts a line break at the caret");
+        dpiOverlay.SelectedImage();
+        dpiOverlay.UndoForVerification();
+        dpiOverlay.StrokeForVerification(false, new(10, 10), new(80, 10));
+        dpiOverlay.StrokeForVerification(true, new(10, 42), new(80, 42));
+        var strokes = dpiOverlay.SelectedImage();
+        strokes.CopyPixels(new Int32Rect(80, 20, 1, 1), edgePixel, 4, 0);
+        Check(edgePixel[2] > 200 && edgePixel[1] < 80, "pen center pixel");
+        dpiOverlay.ZoomForVerification(2);
+        Check(DesktopCapture.Png(dpiOverlay.SelectedImage()).SequenceEqual(DesktopCapture.Png(strokes)), "brush zoom changed pixels");
+        dpiOverlay.UndoForVerification();
+        dpiOverlay.UndoForVerification();
+        Check(DesktopCapture.Png(dpiOverlay.SelectedImage()).SequenceEqual(DesktopCapture.Png(dpiMarked)), "undo both strokes");
+        dpiOverlay.StrokeForVerification(true, new(10, 42), new(80, 42));
+        dpiOverlay.Finish(CaptureAction.Ocr);
+        foreach (var image in new[] { strokes, dpiOverlay.OriginalImage! })
+        {
+            image.CopyPixels(new Int32Rect(80, 84, 1, 1), edgePixel, 4, 0);
+            Check(edgePixel.SequenceEqual(new byte[] { 53, 35, 24, 255 }), "mask pixels missing from export or OCR");
+        }
+        report.Add("Multiline editor, freehand pen, opaque mask, undo and masked OCR at 2x passed.");
         var pin = vm.Quick.PinImage(annotatedCrop, false, originalCrop); pin.WindowStartupLocation = WindowStartupLocation.Manual; pin.Left = -16000; pin.Top = 0; pin.Topmost = false; pin.ShowActivated = false; pin.Show();
         pin.ScaleForVerification(2); Check(pin.ImageScale > .5 && pin.ImageScale <= 2, "pin zoom enlarges up to screen bounds"); pin.ScaleForVerification(.5); Check(pin.ImageScale == .5, "pin zoom shrinks"); pin.ScaleForVerification(1); Check(pin.ImageScale > .5 && pin.ImageScale <= 1, "pin original scale respects screen bounds");
         await App.Capture(pin, Path.Combine(output, "pinned-image.png")); pin.Close();

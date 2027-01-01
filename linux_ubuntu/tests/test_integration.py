@@ -180,6 +180,40 @@ class QtIntegrationTests(unittest.TestCase):
             network.assert_not_called(); serial.assert_not_called()
             modbus.assert_not_called(); plc.assert_not_called()
 
+    def test_opc_filter_export_cancel_and_failures(self):
+        from linklab.protocols.opcua import Point, Scan
+        window = self.window()
+        window.navigate("opc")
+        page = window.pages["opc"]
+        points = [Point("Objects/" + name, f"ns=2;i={i}", str(i), "Int32", "Good", "")
+                  for i, name in enumerate(("Temperature", "Pressure"))]
+        with patch.object(Scan, "run", return_value=(points, 0)) as run:
+            press(page, "读取全部点位")
+            self.idle(page)
+            run.assert_called_once_with("opc.tcp://127.0.0.1:4840/")
+        self.assertEqual(page.filtered.rowCount(), 2)
+        page.search.setText("pressure")
+        self.assertEqual(page.filtered.rowCount(), 1)
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "points.json"
+            with patch("linklab.ui.opc_page.QFileDialog.getSaveFileName", return_value=(str(file), "")):
+                press(page, "导出 JSON")
+                self.idle(page)
+            self.assertEqual(json.loads(file.read_text(encoding="utf-8"))[0]["NodeId"], "ns=2;i=1")
+        page.port.setValue(4841)
+        self.assertEqual(page.model.rowCount(), 0)
+        with patch.object(Scan, "run", lambda scan, url: scan.cancelled.wait(3)):
+            press(page, "读取全部点位")
+            self.assertFalse(page.host.isEnabled())
+            press(page, "取消")
+            self.idle(page)
+            self.assertIn("已取消", page.status.text())
+        with patch.object(Scan, "run", side_effect=ConnectionError("refused")):
+            press(page, "读取全部点位")
+            self.idle(page)
+            self.assertIn("refused", page.status.text())
+            self.assertTrue(page.host.isEnabled())
+
     def test_close_cancels_discovery_without_waiting_for_the_search_timeout(self):
         window = self.window()
         page = window.pages["netconfig"]

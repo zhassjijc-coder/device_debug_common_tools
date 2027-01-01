@@ -6,7 +6,7 @@ This is the `windows/` subproject. [Repository overview](../README.en.md) · [Ub
 
 The Windows edition of **Device Debug Tools** (设备联调工具) is a desktop toolkit for industrial communication, embedded systems, and IoT development. Debug serial ports, networks, Modbus, PLCs, and MQTT, with screenshot and OCR utilities in the same workspace.
 
-Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme available. Current version: **1.2**. The application UI is currently in Chinese.
+Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme available. Current version: **1.3**. The application UI is currently in Chinese.
 
 ![Device Debug Tools · Windows light-theme workspace](docs/images/home.png)
 
@@ -22,8 +22,9 @@ Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme a
 | Frame builder | Generate frames from addresses, function codes, and values; edit HEX, send through an existing serial/network connection, and save templates |
 | Monitor & tools | Traffic timeline, filtering, frame inspection, checksums, number conversion, and CSV / JSON export |
 | PLC debugging | Siemens S7 TCP, Mitsubishi MC 3E binary, and Omron FINS/TCP; client reads/writes, polling, server simulation, and memory snapshots |
+| OPC UA | Enter the IP address and port (default 4840). Add an endpoint path such as `/UA/Server` if required. Choose 读取全部点位 to read accessible variables under `Objects`, deduplicated by NodeId. Filter and export the snapshot as JSON. Anonymous read-only access with security mode None requires a trusted network. OPC DA is unsupported. |
 | MQTT debugging | MQTT 3.1.1 / 5.0, TCP / TLS / WS / WSS, QoS 0/1/2, publish/subscribe, retained messages, last will, reconnect, and connection templates |
-| System settings | Background launch at sign-in, capture preferences and tray; F1 selection movement/resizing, zoom, colored text and rectangle/square annotations, F3 image zoom, and offline Chinese / English OCR |
+| System settings | Background launch at sign-in, capture preferences and tray; F1 selection movement/resizing, zoom, colored text (Enter for a new line, Ctrl+Enter to finish), rectangles, squares, pen (P), opaque masks (M), F3 image zoom, and offline Chinese / English OCR |
 
 <details>
 <summary>More screenshots: PLC / MQTT / Device network configuration / System settings</summary>
@@ -59,7 +60,7 @@ Built with **.NET 10 + WPF + MVVM**. Light theme by default, with a dark theme a
 
 ## Quick start
 
-Prebuilt downloads are under [V1.2 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2): choose `LinkLab-1.2-windows-x64-wpf.zip` for C# or the Windows `-qt.zip` archive for Python Qt.
+Prebuilt downloads are under [V1.3 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.3): choose `LinkLab-1.3-windows-x64-wpf.zip` for C# or the Windows `-qt.zip` archive for Python Qt.
 
 **Portable build:** Extract `LinkLab-<version>-win-x64.zip` and run `LinkLab.exe` inside the extracted folder. Keep the entire folder together.
 

@@ -8,7 +8,7 @@ on:
       tag:
         description: Version tag (dry runs build the selected branch)
         required: true
-        default: V1.2
+        default: V1.3
       publish:
         description: Publish after all builds succeed (requires an existing matching tag)
         type: boolean
@@ -60,6 +60,7 @@ jobs:
         run: python -m pip install -r linux_ubuntu/requirements.txt -r linux_ubuntu/requirements-build.txt
       - name: Test Qt source
         env:
+          LINKLAB_DOTNET_TESTS: windows/tests/LinkLab.Tests/bin/Release/net10.0/LinkLab.Tests.dll
           PYTHONPATH: linux_ubuntu/src
           QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s linux_ubuntu/tests -v

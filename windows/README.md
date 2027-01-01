@@ -4,7 +4,7 @@
 
 **设备联调工具**的 Windows 版，面向上位机、嵌入式和物联网开发。将串口、网络、Modbus、PLC、MQTT 和截图 OCR 集中在一个桌面工作台，减少调试时来回切换工具。
 
-基于 **.NET 10 + WPF + MVVM**，默认白色主题，支持深色切换。当前版本 **1.2**，应用界面为中文。
+基于 **.NET 10 + WPF + MVVM**，默认白色主题，支持深色切换。当前版本 **1.3**，应用界面为中文。
 
 这是仓库的 `windows/` 子项目。[返回仓库首页](../README.md) · [Ubuntu / Python Qt 版](../linux_ubuntu/README.md)。文档位于 `windows/docs/`，发布和验证输出位于 `windows/artifacts/`；Git 忽略规则统一放在仓库根目录 `.gitignore`。
 
@@ -22,8 +22,9 @@
 | 报文工作台 | 按地址、功能码和值生成报文，自定义 HEX，通过已建立的串口或网络连接发送，保存模板 |
 | 监视与工具 | 收发时间线、筛选、报文解析、校验计算、进制转换，CSV / JSON 导出 |
 | PLC 调试 | 西门子 S7 TCP、三菱 MC 3E 二进制、欧姆龙 FINS/TCP；客户端读写、连续监视、服务器模拟及内存快照 |
+| OPC UA 调试 | 输入 IP 和端口（默认 4840），点击“读取全部点位”。有专用路径时补填 `/UA/Server` 等端点路径。从 `Objects` 递归读取可访问的变量，按 NodeId 去重，可筛选并导出 JSON。仅支持匿名只读、安全模式 None，请在可信网络使用。不支持 OPC DA。 |
 | MQTT 调试 | MQTT 3.1.1 / 5.0，TCP / TLS / WS / WSS，QoS 0/1/2，发布订阅、保留消息、遗嘱、重连、配置模板 |
-| 系统配置 | 开机后台自启动、截图偏好、系统托盘；F1 移动/调整选区、缩放、彩色文字与矩形/正方形标注，F3 缩放贴图，中英文离线 OCR |
+| 系统配置 | 开机后台自启动、截图偏好、系统托盘；F1 移动/调整选区、缩放、彩色文字与矩形/正方形标注、P 画笔、M 不透明遮挡、Enter 换行、Ctrl+Enter 完成文字，F3 缩放贴图，中英文离线 OCR |
 
 <details>
 <summary>更多截图：PLC / MQTT / 网口配置 / 系统配置</summary>
@@ -59,7 +60,7 @@
 
 ## 快速开始
 
-预编译版在 [V1.2 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.2)，选择 `LinkLab-1.2-windows-x64-wpf.zip`；Windows Qt 则选同名 `-qt.zip` 包。
+预编译版在 [V1.3 Release → Assets](https://github.com/zhassjijc-coder/device_debug_common_tools/releases/tag/V1.3)，选择 `LinkLab-1.3-windows-x64-wpf.zip`；Windows Qt 则选同名 `-qt.zip` 包。
 
 **便携版：** 解压 `LinkLab-<版本>-win-x64.zip`，进入文件夹运行 `LinkLab.exe`。请保留完整目录，不要只复制 EXE。
 
